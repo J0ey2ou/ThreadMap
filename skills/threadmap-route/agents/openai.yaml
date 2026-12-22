@@ -1,0 +1,4 @@
+interface:
+  display_name: "ThreadMap 对话归类"
+  short_description: "结合提问与实际回答生成节点标题和摘要，识别主线、跨轮追问和具体出处"
+  default_prompt: "使用 $threadmap-route 结合问题和实际回复，归纳本次对话的主线、追问、标题和摘要。"

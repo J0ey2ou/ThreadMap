@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.cache/
+.venv/
+*.log
+*.sqlite*
+output/
+*.url
+*.bak
+.env*
+AGENTS.md
+AGENTS.override.md
+launcher.json
+*.jsonl
+*.db
+.codex/
+.agents/

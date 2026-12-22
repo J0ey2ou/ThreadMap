@@ -1,0 +1,6 @@
+interface:
+  display_name: "ThreadMap 项目图谱"
+  short_description: "汇总同一项目多段对话中的进度、决策与未解决问题，保留可回查的来源"
+  default_prompt: "使用 $threadmap-project 根据问答和已有图谱更新项目状态，并保留可追溯的证据。"
+policy:
+  allow_implicit_invocation: false

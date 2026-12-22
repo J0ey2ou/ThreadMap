@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ThreadMap · 项目脉络</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="map.css">
+<link rel="stylesheet" href="project.css">
+<script defer src="map.js"></script>
+<script defer src="project.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<header>
+  <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10"/><g stroke="white" stroke-width="1.9" fill="none"><path d="M10 10v12m0-2c0-6 12-1 12-10"/><circle cx="10" cy="8" r="2.2"/><circle cx="22" cy="8" r="2.2"/><circle cx="10" cy="24" r="2.2"/></g></svg>
+  <strong>ThreadMap</strong><span id="health" role="status">连接中</span>
+  <button id="routing" title="Codex 归类设置">归类</button>
+  <button class="icon" id="settings" title="项目与同步设置" aria-label="项目与同步设置" data-ico="gear"></button>
+</header>
+<section class="switch">
+  <button id="project" title="选择对话"><span data-ico="folder"></span><span id="projectName">项目脉络</span><span data-ico="down"></span></button>
+  <button id="changeProject">切换项目</button>
+  <button id="native" title="打开当前 Codex 会话" data-ico="open">打开 Codex</button>
+</section>
+<div id="notice" role="alert" hidden></div>
+<nav id="views" aria-label="图谱范围">
+  <button id="chatView" aria-pressed="true" data-ico="branch">对话图谱</button>
+  <button id="projectView" aria-pressed="false" data-ico="folder">项目图谱</button>
+</nav>
+<section id="portfolio" hidden>
+  <div id="projectBody"></div>
+  <footer><span id="projectStatus" role="status"></span><button id="projectRefresh" data-ico="sync">检查记录</button></footer>
+</section>
+<main>
+<section id="rail">
+  <div class="tools">
+    <div class="search"><span data-ico="search"></span><input id="search" type="search" placeholder="搜索提问、回答或文件" aria-label="搜索提问、回答或文件"><kbd>Ctrl K</kbd></div>
+    <div class="filters">
+      <div class="modes"><button id="graphMode" aria-pressed="true" data-ico="branch">图谱</button><button id="listMode" aria-pressed="false" data-ico="list">列表</button></div>
+      <button data-filter="all" aria-pressed="true">全部</button><button data-filter="main" aria-pressed="false">主线</button><button data-filter="pin" aria-pressed="false">已标记</button>
+      <button class="icon" id="latest" title="跳到最新一轮" aria-label="跳到最新一轮" data-ico="latest"></button>
+    </div>
+  </div>
+  <div id="map">
+    <div id="viewport" aria-label="对话路线图"><div id="extent"><div id="canvas"></div></div></div>
+    <div class="mapControls"><button id="less" title="缩小" aria-label="缩小">−</button><button id="resetZoom" title="恢复原始大小">100%</button><button id="more" title="放大" aria-label="放大">+</button><button id="collapse" title="收起或展开章节">收起章节</button></div>
+  </div>
+  <div id="route" hidden></div>
+  <footer><span id="total"></span><button id="refresh" data-ico="sync">刷新</button></footer>
+</section>
+<section id="reader" hidden>
+  <div class="readerTop">
+    <button class="icon" id="back" data-ico="back" aria-label="返回路线" title="返回路线"></button>
+    <strong id="detailTitle"></strong>
+    <button class="icon" id="edit" data-ico="edit" title="重命名或调整归属" aria-label="重命名或调整归属"></button>
+    <button class="icon" id="pin" data-ico="pin" aria-label="标记这轮对话" title="标记这轮对话"></button>
+  </div>
+  <button id="returnProject" hidden data-ico="back">返回项目图谱</button>
+  <div id="text"></div>
+  <button id="new" hidden data-ico="latest">查看新进展</button>
+  <div class="readerFoot">
+    <div id="where"></div>
+    <div class="actions">
+      <button class="primary" id="quote" data-ico="quote">批注回复</button>
+    </div>
+  </div>
+</section>
+</main>
+<dialog id="modal" aria-labelledby="modalTitle">
+  <div class="modalTop"><h2 id="modalTitle"></h2><button class="icon" id="close" aria-label="关闭" data-ico="close"></button></div>
+  <div id="body"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
