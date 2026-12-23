@@ -13,6 +13,7 @@ import time
 import webbrowser
 from watch import Changes
 from routing import Routing
+from tracking import Tracking
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from bridge import BridgeError, open_chat
@@ -41,6 +42,7 @@ class Service:
         self.state = state or base/"ThreadMap"/(project_key+".json")
         self.labels = json.loads(self.state.read_text("utf8")) if self.state.exists() else {}
         self.routing = Routing(self)
+        self.tracking = Tracking(self)
         self.projectmap = ProjectMap(self)
 
     def snapshot(self, key, etag):
@@ -53,14 +55,18 @@ class Service:
                 item.update(self.labels.get("child."+item["id"], {}))
             data = p.read(key) if key else None
             rev = hashlib.sha256(repr((key,index,self.version,data and data.mtime,
+                                      self.tracking.policy(),self.tracking.error,
                                       data and data.offset)).encode()).hexdigest()[:24]
             if etag == rev:
                 return {"unchanged":True}
             route = self.routing.load(key) if key else {"enabled":False,"nodes":{}}
             turns = self.routing.rows(key,data.snapshot(),route) if data else []
+            status=self.routing.status(turns,route)
+            if status["project"]:
+                status["auto"]=None  # project worker owns dispatch, including legacy clients
             return {"rev":rev,"project":p.root.name or str(p.root),"threads":index,
                     "workspace":self.key, "location":str(p.root),
-                    "routing":self.routing.status(turns,route),
+                    "routing":status,
                     "marker":data.reply_marker() if data else [],
                     "id":key,"turns":turns,"skipped":data.skipped if data else 0,
                     "parent":data.parent if data and data.parent in threads else None}
@@ -76,7 +82,9 @@ class Service:
 
     def action(self, kind, args):
         if kind == "/launch-check":
-            return {"path":str(self.project.root),"thread":self.initial,"version":"0.5"}
+            return {"path":str(self.project.root),"thread":self.initial,"version":"0.6"}
+        if kind == "/tracking":
+            return self.tracking.change(args)
         if kind in ("/launcher","/configure-launcher"):
             if self.project.home!=launcher.user_home():
                 raise ValueError("备用 Codex 目录不修改用户级唤起设置")
@@ -96,6 +104,8 @@ class Service:
         if kind == "/reply":
             return self.replies.send(args)
         if kind == "/quit":
+            if self.routing.active:
+                raise ValueError("正在归类或汇总，完成后再停止服务。")
             if any(s.get("busy") for s in list(self.replies.status.values())):
                 raise ValueError("批注正在处理，请在回答完成后再停止服务。")
             return {"ok":True}
@@ -189,7 +199,9 @@ class Handler(BaseHTTPRequestHandler):
         p = service.project
         path = p.threads()[key]["path"]
         marker = args.get("marker")
-        with Changes(path) as changes:
+        service.tracking.start()
+        service.routing.root.mkdir(parents=True, exist_ok=True)
+        with Changes(path) as changes, Changes(service.routing.root, directory=True) as routes:
             self.send_response(200)
             self.send_header("Content-Type","application/x-ndjson")
             self.send_header("Cache-Control","no-store, no-transform")
@@ -215,7 +227,12 @@ class Handler(BaseHTTPRequestHandler):
                     if time.monotonic() >= deadline:
                         send("keepalive")  # no file or index reads
                         deadline = time.monotonic()+25
-                    changed = changes.wait(max(1, int((deadline-time.monotonic())*1000)))
+                    fired = Changes.wait_first([changes,routes], max(1, int((deadline-time.monotonic())*1000)))
+                    changed = fired is changes
+                    if fired is routes and (not routes.paths or any(f.suffix==".json" for f in routes.paths)):
+                        service.tracking.start()
+                        service.version+=1
+                        send("reply")
             except (ConnectionError,TimeoutError):
                 return
             except (OSError,KeyError,sqlite3.Error):
@@ -252,6 +269,8 @@ class Handler(BaseHTTPRequestHandler):
             result=service.action(self.path,request)
             self.respond(200,result)
             if self.path == "/quit":
+                for item in list(self.server.workspaces.items.values()):
+                    item.tracking.close()
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
         except (KeyError,TypeError,ValueError,BridgeError) as e:
             self.respond(400,{"error":str(e)[:260]})

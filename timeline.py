@@ -17,8 +17,15 @@ def pathkey(path):
     return os.path.normcase(os.path.abspath(s))
 
 
+_CITATION = re.compile(r'[^]*|:*(?:codex-file-citation|file-citation)\s*\{[^}\r\n]*(?:\}|$)', re.I | re.M)
+
+
+def without_citations(text):
+    return _CITATION.sub("", text)
+
+
 def plain(text):
-    text = re.sub(r"[^]*", "", text)
+    text = without_citations(text)
     text = re.sub(r"!?\[([^\]]*)\]\([^\n)]*\)", r"\1", text)
     return re.sub(r"[*\x60#]+", "", text).strip()
 
@@ -95,6 +102,8 @@ class Rollout:
             if data.get("turn_id") and data["turn_id"] != t["id"]:
                 return
             t["status"] = "completed" if kind == "task_complete" else "interrupted"
+            if kind == "task_complete":
+                t["completed_at"] = stamp
             if kind == "task_complete" and data.get("last_agent_message") and not any(
                     m["kind"] == "answer" and m["body"] == data["last_agent_message"].strip() for m in t["messages"]):
                 self.add("answer", data["last_agent_message"].strip(), stamp)

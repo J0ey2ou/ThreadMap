@@ -1,10 +1,10 @@
-# 安装 ThreadMap 0.5
+# 安装 ThreadMap 0.6
 
 适用于 Windows 本机 Codex 桌面端、Python 3.10 以上和已登录的 Codex CLI。整个应用只使用 Python 标准库。网页版与云端独占会话没有本地会话文件。安装到用户目录后，原下载目录可以移动。每个用户独立登录并使用自己的额度。
 
 ## 给 Codex 的安装步骤
 
-用户要求安装时，在原始项目中记录工作目录，保持当前会话的 CODEX_THREAD_ID 和 CODEX_HOME。以下操作不要求用户在每个项目复制文件。只请求下载时保留下载副本，勿擅自安装。项目汇总、单聊自动归类和发送消息均需另行启用或确认。
+用户要求安装时，在原始项目中记录工作目录，保持当前会话的 CODEX_THREAD_ID 和 CODEX_HOME。以下操作不要求用户在每个项目复制文件。只请求下载时保留下载副本，勿擅自安装。安装或仅预览不授予项目追踪权限。用户在对应项目单独发送「追踪项目」、自定义唤起词或明确调用启动 Skill 开启追踪时，启用该目录下已有和新建对话的新回复归类，每轮完成后额外调用一次 Codex。暂停设置会保留。历史归类、项目汇总与发送批注需分别确认。
 
 1. 确认是 Windows 本机环境。确认可运行 Python 3.10+，可用 `py -3` 代替 `python`。检查 Codex CLI 和当前会话的本地索引。缺少依赖时说明原因。不要索取 API 密钥。
 2. 从 `https://github.com/J0ey2ou/ThreadMap` 下载完整仓库到新的空目录，避免覆盖用户文件。可以使用 Git 克隆，也可以解压 GitHub 的 [main 分支 ZIP](https://github.com/J0ey2ou/ThreadMap/archive/refs/heads/main.zip)。先查看 README.md、launcher.py 和启动 Skill，确认安装内容。请勿仅下载 skills 子目录。
@@ -14,7 +14,7 @@
 python -I -B -X utf8 launcher.py --install --rule on
 ```
 
-4. 用户主目录取 `CODEX_HOME`，未设置时为 `$HOME/.codex`。确认其下存在 `skills/track-project/SKILL.md`、`skills/track-project/scripts/launch.py` 和 `threadmap/app/threadmap.py`。首次请求还包括打开面板时，读取安装后的启动 Skill，在调用者原始项目目录执行其中的启动步骤，使用调用方的实际项目目录与会话。在桌面端通过 `open_in_codex` 打开右侧浏览器面板。不要把私有启动链接打印在公开回复中。验证面板的项目与原始项目相同。若未刷新 Skill 列表，可重开 Codex。
+4. 用户主目录取 `CODEX_HOME`，未设置时为 `$HOME/.codex`。确认其下存在 `skills/track-project/SKILL.md`、`skills/track-project/scripts/launch.py` 和 `threadmap/app/threadmap.py`。首次请求还包括打开面板时，读取安装后的启动 Skill，在调用者原始项目目录执行其中的启动步骤，使用调用方的实际项目目录与会话。安装后预览请给 `scripts/launch.py` 增加 `--preview`，不新增项目追踪授权。在桌面端通过 `open_in_codex` 打开右侧浏览器面板。不要把私有启动链接打印在公开回复中。验证面板的项目与原始项目相同。若未刷新 Skill 列表，可重开 Codex。
 5. 安装的运行文件在用户主目录下的 `threadmap/app`，启动配置位于 `threadmap/launcher.json`，服务的本机访问链接保存在 `threadmap/panels`，请勿公开。唤起规则仅修改生效的用户级 AGENTS.md 或 AGENTS.override.md 中独立标记的段落，首次修改已有文件前备份至 `threadmap/backups`。不会改动目标项目里的个人约定。出现同名第三方 Skill、规则被手动修改或目录冲突时，先核对情况，勿覆盖。
 
 ## 手动安装与自定义

@@ -29,14 +29,30 @@ def probe(url,project,thread):
             return False
         data=json.loads(response.read(8192))
         return (data.get("thread")==thread and Path(data["path"])==project
-                and data.get("version")=="0.5")
+                and data.get("version")=="0.6")
     except (OSError,ValueError,http.client.HTTPException,KeyError):
         return False
     finally:
         conn.close()
 
 
-def run(project,view="auto"):
+def track(url,thread):
+    origin,token=url.split("/#")
+    conn=http.client.HTTPConnection(origin.split("//")[1],timeout=10)
+    try:
+        body=json.dumps({"op":"start","confirm":True,"id":thread})
+        conn.request("POST","/tracking",body,{"Origin":origin,"X-ThreadMap":token,
+                     "Content-Type":"application/json"})
+        response=conn.getresponse()
+        if response.status!=200:
+            raise ValueError("项目追踪未启用，请在面板核对当前会话。")
+        result=json.loads(response.read(4096))
+        return "error" if result.get("error") else "active" if result["enabled"] else "paused"
+    finally:
+        conn.close()
+
+
+def run(project,view="auto",preview=False):
     home=Path(os.getenv("CODEX_HOME") or Path.home()/".codex").resolve()
     if str(project).startswith(("\\\\","//")) or not project.is_absolute():
         raise ValueError("请指定当前项目的本地绝对路径。")
@@ -57,6 +73,8 @@ def run(project,view="auto"):
     thread=os.environ.get("CODEX_THREAD_ID") or None
     if thread and not re.fullmatch(r"[0-9a-f-]{36}",thread):
         raise ValueError("当前会话编号不正确。")
+    if not preview and not thread:
+        raise ValueError("未识别当前会话，未开启项目追踪。仅查看可使用 --preview。")
     scope=json.dumps([os.path.normcase(str(project)),thread,str(app)],ensure_ascii=False)
     registry=home/"threadmap"/"panels"
     registry.mkdir(parents=True,exist_ok=True)
@@ -90,7 +108,9 @@ def run(project,view="auto"):
             else:
                 process.terminate()
                 raise ValueError("面板启动超时。")
-    return {"url":url+"/"+view,"view":view,"project":project.name or str(project),"reused":reused}
+    status="preview" if preview else track(url,thread)
+    return {"url":url+"/"+view,"view":view,"project":project.name or str(project),
+            "reused":reused,"tracking":status}
 
 
 def main():
@@ -98,9 +118,10 @@ def main():
     parser.add_argument("--project",type=Path,required=True)
     parser.add_argument("--view",choices=["chat","project","auto"],default="auto")
     parser.add_argument("--browser",action="store_true")
+    parser.add_argument("--preview",action="store_true",help="Open without enabling project tracking")
     args=parser.parse_args()
     try:
-        result=run(args.project,args.view)
+        result=run(args.project,args.view,args.preview)
         if args.browser:
             webbrowser.open(result.pop("url"))
         print(json.dumps(result,ensure_ascii=False))

@@ -78,9 +78,9 @@ class LauncherTests(TestCase):
         db.commit()
         db.close()
 
-        def call(folder,tid,view):
+        def call(folder,tid,view,*extra):
             proc=subprocess.run([sys.executable,"-I","-B","-X","utf8",str(self.skill/"scripts"/"launch.py"),
-                    "--project",str(folder),"--view",view],cwd=folder,encoding="utf8",
+                    "--project",str(folder),"--view",view,*extra],cwd=folder,encoding="utf8",
                     env={**os.environ,"CODEX_HOME":str(self.home),"CODEX_THREAD_ID":tid,
                          "LOCALAPPDATA":str(self.home/"testdata")},
                     stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=23)
@@ -102,11 +102,12 @@ class LauncherTests(TestCase):
         opened=[]
         try:
             for folder,tid in roots:
-                initial=call(folder,tid,"auto")
+                initial=call(folder,tid,"auto","--preview")
                 opened.append(initial["url"])
                 self.assertEqual(initial["view"],"project")
                 state=post(initial["url"],"/sync")
                 self.assertEqual(state["id"],tid)
+                self.assertFalse(state["routing"]["project"])
                 self.assertEqual(Path(state["location"]),folder)
                 labels=post(initial["url"],"/project-map")
                 self.assertEqual(len(labels["chats"]),2)
@@ -114,6 +115,8 @@ class LauncherTests(TestCase):
                 repeat=call(folder,tid,"chat")
                 self.assertEqual(repeat["view"],"chat")
                 self.assertTrue(repeat["reused"])
+                self.assertEqual(repeat["tracking"],"active")
+                self.assertTrue(post(repeat["url"],"/sync")["routing"]["project"])
             self.assertNotEqual(opened[0],opened[1])
             self.assertRaises(AssertionError,call,roots[0][0],roots[1][1],"auto")
         finally:

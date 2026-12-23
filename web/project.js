@@ -30,7 +30,7 @@ function showScope(project){
   document.querySelector('main').hidden=project;
   $('projectView').setAttribute('aria-pressed',String(project));
   $('chatView').setAttribute('aria-pressed',String(!project));
-  $('routing').hidden=project;
+  $('routing').hidden=false;
   $('native').hidden=project;
   if(!project)projectEpoch++;
 }
@@ -193,7 +193,13 @@ function drawProject(){
     if(d.duplicates)sources.append(info('历史记录中有 '+d.duplicates+' 轮相同内容，汇总时只计算一次。'));
     tree.append(sources);
   }
-  body.replaceChildren(tree);
+  const extent=tag('div','projectExtent'),scene=tag('div');
+  scene.id='projectScene';
+  scene.append(tree);extent.append(scene);body.replaceChildren(extent);
+  projectScale(projectZoom);
+  // Opening the source list also changes the diagram's scrollable height.
+  const sources=tree.querySelector('.projectSources');
+  if(sources)sources.ontoggle=()=>projectScale(projectZoom);
   body.scrollTop=projectScroll;
   $('projectRefresh').hidden=projectDemo;
   $('projectRefresh').disabled=busy;

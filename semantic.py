@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from bridge import BridgeError, Client
+from timeline import without_citations
 
 SKILL = Path(__file__).resolve().parent/"skills"/"threadmap-route"/"SKILL.md"
 FIELDS = {"id":{"type":"string"},"kind":{"type":"string","enum":["main","branch","pending"]},
@@ -99,6 +100,13 @@ def limit(text,n):
     return text[:n//2]+"\n[…中段省略…]\n"+text[-n//2:]
 
 
+def for_model(text):
+    # Keep the original messages and their signatures intact for local jumps.
+    text=without_citations(text)
+    text=re.sub(r'(!?\[[^\]\n]*\])\((?:file:|[a-zA-Z]:[/\\]|/)[^)\n]*\)',r'\1',text)
+    return re.sub(r'(?<![A-Za-z])[A-Za-z]:[/\\][^\s，。；、）)\]>"\x60]*', '[本地路径]', text).strip()
+
+
 def packet(rows, ids):
     """Use real IDs, never previous-row indices or temporal guesses."""
     history=[]
@@ -107,6 +115,8 @@ def packet(rows, ids):
         question,answer=qa(t)
         if not eligible(t):
             continue
+        question=for_model(question.partition("# My request:")[2] or question) if question.lstrip().startswith("# Files mentioned by the user:") else for_model(question)
+        answer=for_model(answer)
         base={"id":t["id"],"number":i+1,"headings":headings(answer)[:24]}
         if t["id"] in ids:
             targets.append({**base,"question":limit(question,6000),"answer":limit(answer,18000)})

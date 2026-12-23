@@ -405,6 +405,130 @@ class Tests(TestCase):
         self.assertEqual(match,pts[1])
         self.assertEqual(points.derive(text,[{"text":"坏要点","quote":"虚假引用"}]),pts)
 
+    def test_preview_and_citation_cleanup(self):
+        import points
+        import reply
+        text='## 验证结果\n导入流程已通过验证。\n\n## 附件\n::codex-file-citation{path="D:/Example/demo.txt" line=2}'
+        first=self.read()["turns"][0]
+        self.assertEqual(first["source"],"local")
+        self.assertNotIn("待归类",first["title"])
+        self.assertNotIn("先做",first["title"])
+        self.assertNotIn("citation",str(points.derive(text)))
+        self.assertNotIn("Example",reply.displayed(text))
+        self.assertNotIn("Example",semantic.for_model(text))
+        self.assertEqual(semantic.for_model('核对 C:/Example/demo.xlsx 的数据'),"核对 [本地路径] 的数据")
+        self.assertEqual(points.preview('::codex-file-citation{path="D:/test"}',[]),"查看本轮回复")
+        t={**first,"messages":[{"kind":"answer","body":text}]}
+        self.assertEqual(self.api.routing.rows(self.source,[t],{"nodes":{}})[0]["source"],"incomplete")
+        self.assertFalse(semantic.eligible(t))
+
+    @staticmethod
+    def fake_route(payload,home):
+        return {"nodes":[dict(id=t["id"],kind="main",parent=None,anchor=None,
+            title="离线验证新回复",summary="已核对模拟回复和本地配置。") for t in payload["turns"]]}
+
+    @mock.patch("semantic.classify")
+    def test_history_without_project_consent(self,model):
+        model.side_effect=self.fake_route
+        req={"op":"history","id":self.source}
+        self.assertRaises(ValueError,self.api.action,"/routing",req)
+        self.assertRaises(ValueError,self.api.action,"/routing",{**req,"confirm":True,"targets":[uid()]})
+        model.assert_not_called()
+        self.api.action("/routing",{**req,"confirm":True,"targets":[self.first]})
+        self.assertEqual(model.call_count,1)
+        self.assertFalse(self.read()["routing"]["enabled"])
+        self.assertFalse(self.api.tracking.policy())
+
+    def track(self,op="start"):
+        return self.api.action("/tracking",{"op":op,"id":self.source,"confirm":True})
+
+    @mock.patch("semantic.classify")
+    def test_project_scope_resume_and_mute(self,model):
+        from datetime import datetime, timezone
+        model.side_effect=self.fake_route
+        tracker=self.api.tracking
+        self.assertRaises(ValueError,self.api.action,"/tracking",{"op":"start","id":self.source})
+        self.assertRaises(ValueError,self.api.action,"/tracking",{"op":"start","id":uid(),"confirm":True})
+        self.assertFalse(tracker.file.exists())
+        def append_pair():
+            tk=uid()
+            with self.file.open('ab') as f:
+                f.write(event("task_started",turn_id=tk)+message("UserMessage","生成一份结果")+
+                        message("AgentMessage","已核对结果","final_answer")+
+                        event("task_complete",turn_id=tk).replace(b"2026-01-01T00:00:00Z",
+                              datetime.now(timezone.utc).isoformat().encode()))
+            return tk
+        with mock.patch.object(tracker,"start"):
+            self.assertTrue(self.track()["enabled"])
+            saved=tracker.policy()
+            self.assertTrue(self.track()["enabled"])
+            self.assertEqual(tracker.policy(),saved)
+            self.assertIsNone(self.read()["routing"]["auto"])
+            self.assertEqual(self.read()["routing"]["missing"],1)
+            self.track("pause")
+            append_pair()
+            self.assertFalse(self.track()["enabled"])
+            self.track("resume")
+            self.assertIsNone(self.read()["routing"]["auto"])
+            self.api.action("/routing",{"op":"disable","id":self.source})
+            append_pair()
+            self.assertIsNone(self.read()["routing"]["auto"])
+            self.api.action("/routing",{"op":"enable","id":self.source,"confirm":True})
+            self.assertIsNone(self.read()["routing"]["auto"])
+            a,b=append_pair(),append_pair()
+            self.assertEqual(self.api.routing.status(self.project.read(self.source).snapshot(),self.api.routing.load(self.source))["auto"],a)
+            self.assertIsNone(self.read()["routing"]["auto"])
+            tracker.drain(self.source)
+            tracker.drain(self.source)
+            self.assertEqual([args.args[0]["turns"][0]["id"] for args in model.call_args_list],[a,b])
+            self.assertFalse(self.api.projectmap.file.exists())
+            self.assertEqual(self.read()["routing"]["processed"],2)
+            self.assertFalse(Service(Project(self.home,self.home),None,self.api.state).tracking.policy())
+
+    @skipUnless(os.name=="nt","Windows project directory notifications")
+    @mock.patch("semantic.classify")
+    def test_live_project_other_thread_once_across_windows(self,model):
+        import time
+        from datetime import datetime, timezone
+        model.side_effect=self.fake_route
+        other=Service(Project(self.root,self.home),self.source,self.api.state)
+        a,b=self.api.tracking,other.tracking
+        self.track()
+        b.start()
+        try:
+            self.assertTrue(a.watcher.is_alive() and b.watcher.is_alive())
+            day=self.home/"sessions"/"2030"/"01"/"05"
+            day.mkdir(parents=True)
+            for cwd in (self.home,self.root):
+                tid=uid()
+                file=day/("rollout-"+tid+".jsonl")
+                with sqlite3.connect(self.home/"state_5.sqlite") as db:
+                    db.execute("INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)",
+                        (tid,str(file),str(cwd),"新对话",0,5,"user","cli"))
+                db.close()
+                target=uid()
+                file.write_bytes(event("task_started",turn_id=target)+
+                    message("UserMessage","处理 "+("当前项目" if cwd==self.root else "其他项目"))+
+                    message("AgentMessage","处理中","commentary"))
+                time.sleep(.15)
+                self.assertEqual(model.call_count,0)
+                with file.open("ab") as stream:
+                    stream.write(message("AgentMessage","已完成处理","final_answer")+
+                        event("task_complete",turn_id=target).replace(b"2026-01-01T00:00:00Z",
+                            datetime.now(timezone.utc).isoformat().encode()))
+            deadline=time.monotonic()+6
+            while not self.api.routing.load(tid)["nodes"] and time.monotonic()<deadline:
+                time.sleep(.03)
+            self.assertIn(target,self.api.routing.load(tid)["nodes"])
+            self.assertIn("当前项目",str(model.call_args.args[0]))
+            self.assertNotIn("其他项目",str(model.call_args.args[0]))
+            self.assertEqual(model.call_count,1)
+            self.assertFalse(self.api.routing.load(self.source)["nodes"])
+        finally:
+            self.track("pause")
+            a.close()
+            b.close()
+
     def test_loopback(self):
         with host(self.api) as server:
             thread=threading.Thread(target=server.serve_forever,daemon=True)

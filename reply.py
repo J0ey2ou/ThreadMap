@@ -7,11 +7,11 @@ import threading
 import time
 
 from bridge import Client, BridgeError, open_chat
-from timeline import UUID, pathkey
+from timeline import UUID, pathkey, without_citations
 
 
 def displayed(body):
-    text=re.sub("[^]*","",body)
+    text=without_citations(body)
     text=re.sub(r"(?m)^#{1,6} ","",text)
     text=re.sub(r"\*\*([^*]+)\*\*",r"\1",text)
     text=re.sub(r"!?\[([^\]]+)\]\([^\)\n]+\)",r"\1",text)

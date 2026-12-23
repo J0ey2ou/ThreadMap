@@ -1,6 +1,6 @@
 """Extract short, addressable points for older maps without rerunning a model."""
 import re
-from timeline import plain, short
+from timeline import plain, short, without_citations
 
 
 def outline(answer):
@@ -8,7 +8,7 @@ def outline(answer):
     section=None
     fenced=False
     for raw in answer.splitlines():
-        line=raw.strip()
+        line=without_citations(raw).strip()
         if line.startswith(("\x60\x60\x60","~~~")):
             fenced=not fenced
             continue
@@ -34,12 +34,33 @@ def concise(line):
     return short(re.split(r"[。；\n]",line,maxsplit=1)[0],32)
 
 
+def preview(answer, points):
+    """A labeled local excerpt, never a semantic decision or a guess at a parent."""
+    for b in outline(answer):
+        title=re.sub(r"^[一二三四五六七八九十0-9]+[.、）) ]+\s*","",plain(b["section"]))
+        if 5<=len(title)<=34 and title not in ("目前实现的功能","我的建议","参考资料","几个关键结果"):
+            return title
+    fenced=False
+    for raw in answer.splitlines():
+        line=without_citations(raw).strip()
+        if line.startswith(("\x60\x60\x60","~~~")):
+            fenced=not fenced
+        if fenced or not line or line.startswith(("#", "|", "::", "~~~", "\x60\x60\x60")):
+            continue
+        excerpt=concise(line)
+        if len(excerpt)>=4 and not re.search(r"[A-Za-z]:[/\\]|codex-file-citation",excerpt):
+            return excerpt
+    return points[0]["text"] if points else ("查看本轮回复" if answer else "缺少完整回复")
+
+
 def derive(answer,generated=None):
     blocks=outline(answer)
     result=[]
     used=set()
     def add(label,quote,section):
-        label=label.strip()
+        label=without_citations(label).strip()
+        if without_citations(quote)!=quote or re.search(r"[A-Za-z]:[/\\]|codex-file-citation",label,re.I):
+            return
         if len(label)>1 and label not in used and quote and quote in answer:
             result.append({"text":label,"quote":quote[:110],"section":section})
             used.add(label)

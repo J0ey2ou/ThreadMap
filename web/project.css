@@ -2,6 +2,12 @@
 #views button{border-bottom:2px solid transparent;border-radius:0;padding:10px 3px;font-size:13px;color:var(--low)}
 #views button[aria-pressed=true]{border-bottom-color:var(--green);font-weight:650;color:var(--green)}
 #portfolio{min-height:0;flex:1;display:flex;flex-direction:column}
+.projectExtent{overflow:hidden}
+#projectScene{transform-origin:0 0}
+#projectBody,#viewport{overflow-anchor:none;scrollbar-gutter:stable}
+#projectZoom{color:var(--green);font-variant-numeric:tabular-nums;padding:4px 6px;margin-left:auto;white-space:nowrap}
+#projectStatus{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#projectRefresh{white-space:nowrap;flex:none}
 #projectBody{overflow:auto;flex:1;min-height:0;background:radial-gradient(var(--rule) .8px,transparent .8px) 0 0 / 17px 17px,var(--base)}
 .projectTree{max-width:710px;padding:20px 17px 34px;margin:auto;--purple:light-dark(#6251a9,#bdaefa);--violet:light-dark(#efebfe,#2e2949)}
 .projectHero,.projectItem,.projectSources{background:var(--paper);border:1px solid var(--rule);border-radius:14px;box-shadow:0 2px 6px #0b392907}

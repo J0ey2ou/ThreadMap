@@ -11,13 +11,13 @@ import threading
 
 BASE=Path(__file__).resolve().parent
 APP_FILES=("bridge.py","threadmap.py","timeline.py","watch.py","semantic.py","routing.py",
-           "points.py","reply.py","projectmap.py","launcher.py","web/index.html","web/app.css",
+           "points.py","reply.py","projectmap.py","tracking.py","launcher.py","web/index.html","web/app.css",
            "web/map.css","web/project.css","web/app.js","web/map.js","web/project.js",
            "skills/threadmap-route/SKILL.md","skills/threadmap-project/SKILL.md")
 SKILL_FILES=("SKILL.md","agents/openai.yaml","scripts/launch.py")
 BEGIN="<!-- ThreadMap track-project begin -->"
 END="<!-- ThreadMap track-project end -->"
-PREFIX="ThreadMap 0.5"
+PREFIX="ThreadMap 0.6"
 DEFAULTS={"phrases":["追踪项目"],"view":"project","rule":False}
 LOCK=threading.RLock()
 

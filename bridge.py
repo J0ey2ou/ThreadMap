@@ -104,7 +104,7 @@ class Client:
     def __enter__(self):
         try:
             self.call("initialize", {"clientInfo": {"name": "threadmap", "title": "ThreadMap",
-                      "version": "0.5.0"}, "capabilities": {"experimentalApi": True}})
+                      "version": "0.6.0"}, "capabilities": {"experimentalApi": True}})
             self._send({"method": "initialized", "params": {}})
             return self
         except BaseException:

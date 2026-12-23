@@ -31,7 +31,7 @@
 </nav>
 <section id="portfolio" hidden>
   <div id="projectBody"></div>
-  <footer><span id="projectStatus" role="status"></span><button id="projectRefresh" data-ico="sync">检查记录</button></footer>
+  <footer><span id="projectStatus" role="status"></span><button id="projectZoom" title="Ctrl + 滚轮缩放，点击或按 Ctrl + 0 恢复" aria-label="恢复项目图谱缩放">100%</button><button id="projectRefresh" data-ico="sync">检查记录</button></footer>
 </section>
 <main>
 <section id="rail">
@@ -43,9 +43,12 @@
       <button class="icon" id="latest" title="跳到最新一轮" aria-label="跳到最新一轮" data-ico="latest"></button>
     </div>
   </div>
+  <div id="routeHint" hidden>
+    <span id="routeMessage"></span><button id="historyButton">整理历史</button>
+  </div>
   <div id="map">
     <div id="viewport" aria-label="对话路线图"><div id="extent"><div id="canvas"></div></div></div>
-    <div class="mapControls"><button id="less" title="缩小" aria-label="缩小">−</button><button id="resetZoom" title="恢复原始大小">100%</button><button id="more" title="放大" aria-label="放大">+</button><button id="collapse" title="收起或展开章节">收起章节</button></div>
+    <div class="mapControls"><button id="less" title="缩小" aria-label="缩小">−</button><button id="resetZoom" title="Ctrl + 滚轮缩放，点击或按 Ctrl + 0 恢复">100%</button><button id="more" title="放大" aria-label="放大">+</button><button id="collapse" title="收起或展开章节">收起章节</button></div>
   </div>
   <div id="route" hidden></div>
   <footer><span id="total"></span><button id="refresh" data-ico="sync">刷新</button></footer>

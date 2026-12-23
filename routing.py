@@ -6,9 +6,11 @@ import json
 import os
 import secrets
 import threading
+import time
 
 import semantic
 import points
+from tracking import after
 from timeline import UUID
 
 
@@ -41,9 +43,11 @@ class Routing:
     @contextmanager
     def exclusive(self,key):
         # One model request at a time for a chat, across tabs and launchers.
-        path=self.root/"project.lock" if key=="project" else self.path(key).with_suffix(".lock")
+        path=self.root/(key+".lock") if key in ("project","tracking") else self.path(key).with_suffix(".lock")
         with self.lock:
             if key in self.active:
+                if key=="tracking":
+                    raise ValueError("项目追踪设置正在更新")
                 raise ValueError("该项目正在汇总" if key=="project" else "这条对话正在归类")
             self.active.add(key)
         try:
@@ -88,7 +92,13 @@ class Routing:
                 if row["parent"]!=parent:
                     row["anchor"]=None
                 row.update(parent=parent,kind="branch" if parent else "main",source="manual")
-            row["points"]=points.derive(semantic.qa(t)[1],item and item.get("points")) if t["status"]=="completed" else []
+            question,answer=semantic.qa(t)
+            row["points"]=points.derive(answer,item and item.get("points")) if t["status"]=="completed" else []
+            if not item and t["status"]=="completed":
+                if not edit.get("name"):
+                    row["title"]=points.preview(answer,row["points"])
+                if row["source"]=="waiting":
+                    row["source"]="local" if question and answer else "incomplete"
             row["focus"]=None
             if row["parent"] in seen:
                 parent=seen[row["parent"]]
@@ -107,16 +117,27 @@ class Routing:
     def status(self,rows,data):
         missing=self.missing(rows,data)
         automatic=None
-        # A new question may already be in the log when the previous reply's
-        # completion event reaches the panel. It must not hide that reply.
-        latest=next((r for r in reversed(rows) if semantic.eligible(r)),None)
-        if data["enabled"] and missing and latest is missing[-1]:
-            last=missing[-1]
-            if (last["id"] not in data.get("existing",[])
-                and data["attempted"].get(last["id"])!=semantic.signature(last)):
-                automatic=last["id"]
-        return {"enabled":data["enabled"],"missing":len(missing),"auto":automatic,
-                "error":data.get("error",""),"processed":len(data["nodes"])}
+        policy=self.s.tracking.policy()
+        project=bool(policy.get("enabled"))
+        muted=bool(data.get("muted"))
+        enabled=(project and not muted) if policy else data["enabled"]
+        if enabled:
+            if project:
+                since=max(policy["since"],self.s.tracking.started,data.get("unmuted",0))
+                automatic=next((t["id"] for t in missing if after(t,since)
+                                and t["id"] not in data["attempted"]),None)
+            else:
+                # Preserve existing opt-ins for users who have not started project tracking.
+                latest=next((r for r in reversed(rows) if semantic.eligible(r)),None)
+                if (missing and latest is missing[-1] and latest["id"] not in data.get("existing",[])
+                        and data["attempted"].get(latest["id"])!=semantic.signature(latest)):
+                    automatic=latest["id"]
+        busy=time.time()-data.get("started",0)<150
+        return {"enabled":enabled,"missing":len(missing),"auto":automatic,
+                "targets":[t["id"] for t in missing[:4]],"busy":busy,
+                "project":project,"paused":bool(policy and not project),"muted":muted,
+                "watchError":self.s.tracking.error if project else "",
+                "error":"" if busy else data.get("error",""),"processed":sum(semantic.eligible(t) for t in rows)-len(missing)}
 
     def act(self,req):
         key=req["id"]
@@ -134,12 +155,15 @@ class Routing:
                     if op=="enable" and req.get("confirm") is not True:
                         raise ValueError("请先确认本会话的额外模型调用")
                     data["enabled"]=(op=="enable")
+                    data["muted"]=(op=="disable")
+                    if op=="enable" and self.s.tracking.policy():
+                        data["unmuted"]=time.time()
                     data["existing"]=[t["id"] for t in rows if semantic.eligible(t)]
                     self.save(key,data)
                     return {"enabled":data["enabled"]}
-                if not data["enabled"]:
-                    raise ValueError("本会话未开启 Codex 归类")
                 if op=="auto":
+                    if not self.status(rows,data)["enabled"]:
+                        raise ValueError("本会话未开启 Codex 归类")
                     target=self.status(rows,data)["auto"]
                     if not target or target!=req.get("turn"):
                         return {"count":0}
@@ -149,11 +173,14 @@ class Routing:
                     if req.get("confirm") is not True:
                         raise ValueError("请先确认整理历史问答")
                     ids=[t["id"] for t in self.missing(rows,data)][:4]
+                    if "targets" in req and ids!=req["targets"]:
+                        raise ValueError("待整理记录已变化，请核对后再试。")
                     if not ids:
                         return {"count":0}
                     rows=rows[:next(i for i,t in enumerate(rows) if t["id"]==ids[-1])+1]
                 signatures={t["id"]:semantic.signature(t) for t in rows if t["id"] in ids}
                 data["attempted"].update(signatures)
+                data["started"]=time.time()
                 data["error"]="本次归类未完成，请手动重试。"
                 self.save(key,data)
             try:
@@ -166,11 +193,13 @@ class Routing:
                         raise ValueError("对话已发生变化")
                     for ident,record in result.items():
                         data["nodes"][ident]={**record,"signature":signatures[ident]}
+                    data.pop("started",None)
                     data["error"]=""
                     self.save(key,data)
                 return {"count":len(result)}
             except Exception as e:
                 with p.lock:
+                    data.pop("started",None)
                     data["error"]="归类失败，检查 Codex 登录和版本后可手动重试。"
                     if isinstance(e,ValueError) and not isinstance(e,json.JSONDecodeError):
                         data["error"]="无法采用此次归类，请检查内容或手动重试。"

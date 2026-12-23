@@ -30,18 +30,66 @@ function sectionsOf(t){
   return sections;
 }
 
+// Wheel gestures change only the diagram. Keep the same world point under the cursor.
+let projectZoom=1;
+function anchoredZoom(pane,oldValue,value,apply,event){
+  const next=Math.round(Math.max(.5,Math.min(2,value))*100)/100;
+  if(next===oldValue)return;
+  const rect=pane.getBoundingClientRect();
+  const x=event?event.clientX-rect.left:pane.clientWidth/2;
+  const y=event?event.clientY-rect.top:pane.clientHeight/2;
+  const left=(pane.scrollLeft+x)*next/oldValue-x;
+  const top=(pane.scrollTop+y)*next/oldValue-y;
+  apply(next);
+  pane.scrollLeft=left;pane.scrollTop=top;
+}
+function wheelZoom(pane,get,apply){
+  pane.addEventListener('wheel',e=>{
+    if(!(e.ctrlKey||e.metaKey)||e.altKey||!e.deltaY||$('modal').open)return;
+    e.preventDefault();
+    const delta=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?100:1);
+    const step=Math.max(.01,Math.min(.1,Math.abs(delta)/1000));
+    anchoredZoom(pane,get(),get()-Math.sign(delta)*step,apply,e);
+  },{passive:false});
+}
+function graphScale(value){
+  zoom=value;
+  const surface=$('canvas'),extent=$('extent');
+  surface.style.transform='scale('+zoom+')';
+  extent.style.width=Math.ceil(surface.offsetWidth*zoom)+'px';
+  extent.style.height=Math.ceil(surface.offsetHeight*zoom)+'px';
+  $('resetZoom').textContent=Math.round(zoom*100)+'%';
+  $('less').disabled=zoom<=.5;
+  $('more').disabled=zoom>=2;
+}
+function projectScale(value){
+  projectZoom=value;
+  const body=$('projectBody'),scene=$('projectScene');
+  if(!scene||!body.clientWidth)return;
+  const extent=scene.parentElement;
+  scene.style.width=body.clientWidth+'px';
+  scene.style.transform='scale('+value+')';
+  extent.style.width=Math.ceil(body.clientWidth*value)+'px';
+  extent.style.height=Math.ceil(scene.offsetHeight*value)+'px';
+  $('projectZoom').textContent=Math.round(value*100)+'%';
+}
 function startMap(){
-  const pane=$('viewport');
-  function scale(v){
-    const midX=(pane.scrollLeft+pane.clientWidth/2)/zoom,midY=(pane.scrollTop+pane.clientHeight/2)/zoom;
-    zoom=Math.round(Math.min(1.8,Math.max(.5,v))*10)/10;
-    drawGraph(mapRows,mapOrigin);
-    pane.scrollLeft=midX*zoom-pane.clientWidth/2;
-    pane.scrollTop=midY*zoom-pane.clientHeight/2;
-  }
+  const pane=$('viewport'),project=$('projectBody');
+  const scale=v=>anchoredZoom(pane,zoom,v,graphScale);
+  const resetProject=()=>anchoredZoom(project,projectZoom,1,projectScale);
+  wheelZoom(pane,()=>zoom,graphScale);
+  wheelZoom(project,()=>projectZoom,projectScale);
   $('less').onclick=()=>scale(zoom-.1);
   $('more').onclick=()=>scale(zoom+.1);
-  $('resetZoom').onclick=()=>{scale(1);pane.scrollTo(0,0)};
+  $('resetZoom').onclick=()=>scale(1);
+  $('projectZoom').onclick=resetProject;
+  new ResizeObserver(()=>projectScale(projectZoom)).observe(project);
+  document.addEventListener('keydown',e=>{
+    if(!(e.ctrlKey||e.metaKey)||e.key!=='0'||$('modal').open||
+       e.target.closest?.('input,textarea,select,[contenteditable]'))return;
+    if(project.clientWidth){e.preventDefault();resetProject()}
+    else if(pane.clientWidth){e.preventDefault();scale(1)}
+  });
   $('collapse').onclick=()=>{
     compressed=!compressed;folded.clear();drawGraph(mapRows,mapOrigin);
   };
@@ -64,7 +112,7 @@ function startMap(){
 
 function drawGraph(rows,origin){
   mapRows=rows;mapOrigin=origin;
-  const pane=$('viewport'),surface=$('canvas'),extent=$('extent');
+  const pane=$('viewport'),surface=$('canvas');
   if(!pane.clientWidth)return;
   const nextKey=workspace+'|'+state.id+'|'+filter+'|'+findText();
   if(nextKey!==mapKey){
@@ -133,7 +181,7 @@ function drawGraph(rows,origin){
     const n=btn('',()=>read(t.id),'topic'+(side?' follow':'')+(waiting?' pending':'')+(live?' ongoing':'')+(selected===t.id?' focus':''));
     n.title=t.title+(t.summary?'\n'+t.summary:'');
     const meta=tag('span','mapMeta');
-    meta.append(tag('b','',side?'追问第 '+index.get(t.parent)+' 轮':waiting?'待定':'主线'));
+    meta.append(tag('b','',nodeLabel(t)));
     if(side&&(t.focus||t.anchor)){
       const label=t.focus?.text.includes('：')?t.focus.text.split('：')[0]:t.focus?.text||t.anchor;
       meta.append(tag('span','originName','· '+label));
@@ -231,9 +279,21 @@ function drawGraph(rows,origin){
     previous={x,b:y+h/2};
     y=group(t,x,y)+12;
   });
+  let lastExcerpt=null;
   independent.forEach((t,i)=>{
     const x=wide?inset+(main.length+i)*wideStep:inset+32;
-    y=group(t,x,wide?top+16:y)+12;
+    const cy=wide?top+16:y;
+    const ax=wide?x:x-23,ay=cy+35;
+    if(lastExcerpt&&!t.parent){
+      if(wide)path('M'+(lastExcerpt.x+nodeW)+' '+ay+' H'+ax,'sequence');
+      else path('M'+ax+' '+lastExcerpt.y+' V'+ay,'sequence');
+    }
+    if(!wide&&!t.parent){
+      path('M'+ax+' '+ay+' H'+x,'sequence');
+      point(ax,ay,4,'excerptDot');
+    }
+    lastExcerpt=t.parent?null:{x,y:ay};
+    y=group(t,x,cy)+12;
   });
   if(!rows.length){
     place(tag('p','empty',state.turns.length?'没有匹配的节点':'此项目暂无本地对话，打开对话后点击刷新。'),8,42,width-16,90);
@@ -241,11 +301,9 @@ function drawGraph(rows,origin){
   const fullHeight=maxY+35;
   svg.setAttribute('width',maxX);svg.setAttribute('height',fullHeight);
   surface.style.width=maxX+'px';surface.style.height=fullHeight+'px';
-  surface.style.transform='scale('+zoom+')';
-  extent.style.width=Math.ceil(maxX*zoom)+'px';extent.style.height=Math.ceil(fullHeight*zoom)+'px';
   surface.replaceChildren(frag);
+  graphScale(zoom);
   pane.scrollLeft=oldLeft;pane.scrollTop=oldTop;
-  $('resetZoom').textContent=Math.round(zoom*100)+'%';
   $('collapse').textContent=compressed?'展开章节':'收起章节';
   $('collapse').disabled=!rows.some(t=>sectionsOf(t).length);
 }

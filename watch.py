@@ -4,6 +4,7 @@ import ctypes as c
 from ctypes import wintypes as w
 import os
 import struct
+from pathlib import Path
 
 
 class Overlapped(c.Structure):
@@ -22,6 +23,7 @@ def library():
                                   c.POINTER(dword), pointer, w.LPVOID),
         "GetOverlappedResult": (boolean, handle, pointer, c.POINTER(dword), boolean),
         "WaitForSingleObject": (dword, handle, dword),
+        "WaitForMultipleObjects": (dword, dword, c.POINTER(handle), boolean, dword),
         "CancelIoEx": (boolean, handle, pointer),
         "CloseHandle": (boolean, handle),
         "ResetEvent": (boolean, handle),
@@ -33,15 +35,17 @@ def library():
 
 
 class Changes:
-    """Watch just the directory of the selected rollout. A timeout is for HTTP keepalive."""
-    def __init__(self, path):
+    """Watch a single file, or return changed relative paths for a directory."""
+    def __init__(self, path, *, directory=False, recursive=False):
         if os.name != "nt":
             raise OSError("当前系统未启用文件通知")
         self.k = library()
-        self.name = path.name.casefold()
+        self.name = None if directory else path.name.casefold()
+        self.recursive = recursive
+        self.paths = set()
         self.buf = c.create_string_buffer(32768)
         self.pending = False
-        self.handle = self.k.CreateFileW(str(path.parent), 1, 7, None, 3, 0x42000000, None)
+        self.handle = self.k.CreateFileW(str(path if directory else path.parent), 1, 7, None, 3, 0x42000000, None)
         if self.handle == w.HANDLE(-1).value:
             raise c.WinError(c.get_last_error())
         self.event = self.k.CreateEventW(None, True, False, None)
@@ -58,10 +62,21 @@ class Changes:
         self.k.ResetEvent(self.event)
         self.op = Overlapped(event=self.event)
         # Name, file size, last write. Ignore all unrelated filenames.
-        if not self.k.ReadDirectoryChangesW(self.handle, self.buf, len(self.buf), False,
+        if not self.k.ReadDirectoryChangesW(self.handle, self.buf, len(self.buf), self.recursive,
                                             0x19, None, c.byref(self.op), None):
             raise c.WinError(c.get_last_error())
         self.pending = True
+
+    @staticmethod
+    def wait_first(watches, timeout_ms):
+        handles = (w.HANDLE * len(watches))(*(x.event for x in watches))
+        result = watches[0].k.WaitForMultipleObjects(len(watches), handles, False, timeout_ms)
+        if result == 258:
+            return None
+        if result >= len(watches):
+            raise c.WinError(c.get_last_error())
+        changed = watches[result]
+        return changed if changed.wait(0) else None
 
     def wait(self, timeout_ms=25000):
         result = self.k.WaitForSingleObject(self.event, timeout_ms)
@@ -76,18 +91,19 @@ class Changes:
             raise c.WinError(c.get_last_error())
         raw = self.buf.raw[:size.value]
         self._arm()
+        self.paths.clear()
         if not raw:
-            return True  # notification buffer overflow, resync the selected file
+            return True  # buffer overflow: resync scoped files
         offset = 0
         while offset + 12 <= len(raw):
             step, _action, length = struct.unpack_from("<III", raw, offset)
             name = raw[offset+12:offset+12+length].decode("utf-16le", errors="replace")
-            if self.name == name.casefold():
-                return True
+            if self.name is None or self.name == name.casefold():
+                self.paths.add(Path(name))
             if not step:
                 break
             offset += step
-        return False
+        return bool(self.paths)
 
     def close(self):
         if self.pending:

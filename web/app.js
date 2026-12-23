@@ -67,9 +67,18 @@ const processing=()=>pendingRoute.has(workspace+'/'+state.id);
 function routingStatus(){
   const r=state.routing,el=$('routing');
   el.disabled=!state.id;
-  el.textContent=processing()?'归类中…':r?.error?'归类待重试':r?.enabled?'自动归类':'开启归类';
+  el.textContent=processing()||r?.busy?'归类中…':r?.error||r?.watchError?'归类待检查':
+    r?.project?r.muted?'此对话暂停':'追踪中':r?.paused?'追踪已暂停':r?.enabled?'单聊归类':'开启追踪';
   el.setAttribute('aria-pressed',String(!!r?.enabled));
-  el.title=r?.error||'Codex 归类设置 · 只作用于当前对话';
+  el.title=r?.watchError||r?.error||'项目追踪与历史归类';
+  const hint=$('routeHint');
+  hint.hidden=!r?.missing||!state.id;
+  if(!hint.hidden){
+    $('routeMessage').textContent=r.busy||processing()?'Codex 正在归类…':
+      r.error?'归类未完成，已保留本地摘录':r.missing+' 轮仅显示本地摘录';
+    $('historyButton').disabled=processing()||r.busy;
+    $('historyButton').textContent='整理历史';
+  }
 }
 async function routeAction(op){
   const id=state.id,key=workspace+'/'+id;
@@ -77,34 +86,55 @@ async function routeAction(op){
   pendingRoute.add(key);routingStatus();
   const turn=state.routing?.auto;
   try{
-    const r=await post('routing',{id,op,turn,confirm:['history','enable'].includes(op)});
+    const project=['resume','pause'].includes(op);
+    const targets=op==='history'?state.routing.targets:undefined;
+    const r=await post(project?'tracking':'routing',{id,op,turn,targets,confirm:op!=='auto'});
     if(key!==workspace+'/'+state.id)return;
     if(op==='history')toast('已整理 '+r.count+' 轮问答');
-    if(op==='enable')toast('已开启。可再次点击「自动归类」整理历史。');
-    if(op==='disable')toast('已停止此对话的自动归类');
+    if(op==='enable')toast('这条对话的新回复将自动归类');
+    if(op==='disable')toast('已暂停此对话');
+    if(project)toast(r.error||(r.enabled?'本项目新回复将自动归类':'已暂停本项目的自动归类'));
     await sync(true);
   }catch(e){
     if(key===workspace+'/'+state.id){toast(e.message);await sync(true)}
   }finally{
     pendingRoute.delete(key);routingStatus();
-    if(key===workspace+'/'+state.id&&state.routing?.auto&&state.routing.auto!==turn)routeAction('auto');
+    if(key===workspace+'/'+state.id&&!state.routing?.project&&state.routing?.auto&&state.routing.auto!==turn)routeAction('auto');
   }
 }
-$('routing').onclick=()=>{
-  const r=state.routing,list=[];
-  if(!r||!state.id)return;
-  list.push(info('只处理当前选中的这条对话。开启后，面板收到本轮完成通知时，会把本轮问题、最终回答和此前的节点标题、摘要与章节名交给已登录的 Codex。每轮额外使用一次模型额度。'));
-  list.push(info('使用内置 threadmap-route Skill。不会发送工具日志或修改原聊天。已保存的人工修正优先。'));
-  if(processing())list.push(info('正在整理，结果会自动显示。'));
-  else if(!r.enabled)list.push(btn('确认开启本对话的自动归类',()=>{closeModal();routeAction('enable')},'primary'));
-  else{
-    if(r.error)list.push(info(r.error));
-    list.push(info('已整理 '+r.processed+' 轮，另有 '+r.missing+' 轮历史问答未整理。'));
-    if(r.missing)list.push(btn('用一次额外调用整理 '+Math.min(r.missing,4)+' 轮历史问答',()=>{closeModal();routeAction('history')},'primary'));
-    list.push(btn('关闭本对话自动归类',()=>{closeModal();routeAction('disable')},'sub'));
+function routingDialog(){
+  const r=state.routing,list=[],id=state.id,ws=workspace;
+  if(!r||!id)return;
+  const action=(text,op,primary=false)=>btn(text,()=>{
+    closeModal();
+    if(ws!==workspace||state.id!==id||(op==='history'&&state.routing!==r)){toast('对话已更新，请重新核对');return}
+    routeAction(op);
+  },primary?'primary':'sub');
+  list.push(info('「'+state.project+'」'+(r.project?'已开启项目追踪。':'未开启项目追踪。')+
+    '服务运行时，本目录已有和新建对话的每轮新回复完成后，额外调用 Codex 1 次。不会生成跨对话项目汇总。'));
+  list.push(info('仅发送本轮提问、最终回答及同一对话的节点摘要和章节。问答可能包含私人信息。结果保存在本机。'));
+  if(r.watchError||r.error)list.push(info(r.watchError||r.error));
+  if(processing()||r.busy)list.push(info('正在整理当前对话，完成后会自动显示。'));
+  if(!r.project)list.push(action(r.paused?'恢复本项目追踪':'开启本项目追踪','resume',true));
+  if(r.project)list.push(action('暂停整个项目的自动归类','pause'));
+  if(!r.busy&&!processing()){
+    if(r.project||r.enabled)list.push(action(r.enabled?'仅暂停当前对话':'恢复当前对话归类',r.enabled?'disable':'enable'));
+    list.push(info('当前对话已归类 '+r.processed+' 轮，'+r.missing+' 轮完整问答未整理。缺少提问、未完成和中断的记录不计入。'));
+    if(r.missing)list.push(action('整理前 '+r.targets.length+' 轮未归类问答 · 额外 1 次调用','history',true));
   }
-  modal('Codex 对话归类',...list);
-};
+  modal('项目追踪与历史归类',...list);
+}
+$('routing').onclick=routingDialog;
+$('historyButton').onclick=routingDialog;
+function nodeLabel(t){
+  if(t.parent)return '追问第 '+numbered(t.parent)+' 轮';
+  if(t.kind==='main')return '主线';
+  if(t.status==='running')return '生成中';
+  if(t.status==='interrupted')return '已中断';
+  if(t.source==='incomplete')return t.messages.some(m=>m.kind==='user')?'缺少回复':'缺少提问';
+  if(t.source==='local')return '本地摘录';
+  return '归属待确认';
+}
 let mode=localStorage.getItem('mode')==='list'?'list':'graph';
 if(launchView)mode='graph';
 let channel=null,reconnect=null;
@@ -179,7 +209,7 @@ async function sync(force=false){
       }else if(selected&&r.turns.length>prevCount)$('new').hidden=false;
       if(first&&mode==='list'&&innerWidth>=780&&r.turns.length)read(r.turns.at(-1).id);
       if(first||!channel||channel.signal.aborted)listen();
-      if(r.routing?.auto&&!processing())routeAction('auto');
+      if(r.routing?.auto&&!r.routing.project&&!processing())routeAction('auto');
     }
     warning(state.skipped?'有 '+state.skipped+' 条本地事件未能解析。':'');
   }catch(err){
@@ -195,7 +225,7 @@ function drawRoute(){
   const oldTop=root.scrollTop;
   const count=state.turns.length,branches=state.turns.filter(t=>t.kind==='branch').length;
   const mains=state.turns.filter(t=>t.kind==='main').length;
-  $('total').textContent=mains+' 个主线节点 · '+branches+' 次追问'+(count>mains+branches?' · '+(count-mains-branches)+' 待定':'');
+  $('total').textContent=mains+' 主线 · '+branches+' 追问'+(count>mains+branches?' · '+(count-mains-branches)+' 其他':'');
   const active=state.threads.find(x=>x.id===state.id);
   const origin=active?.fromId||state.parent;
   if(origin&&state.threads.some(x=>x.id===origin)){
@@ -219,7 +249,7 @@ function drawRoute(){
     const box=tag('div','box');
     const summary=btn('',()=>read(t.id),'summary');
     const status=tag('div','status'+(live?' running':''));
-    status.append(tag('span','type',t.parent?'追问 · 第 '+numbered(t.parent)+' 轮':t.kind==='main'?'主线':'待定'));
+    status.append(tag('span','type',nodeLabel(t)));
     status.append(tag('span','',live?'处理中':t.status==='completed'?'已完成':'已中断'),tag('time','',date(t.when)));
     if(t.pinned)status.append(icon('pin'));
     summary.append(status,tag('h3','',t.title));
@@ -261,7 +291,7 @@ function drawRoute(){
   root.replaceChildren(frag);root.scrollTop=oldTop;
 }
 function blocks(s){
-  const rows=s.replace(/[^]*/g,'').split(/\r?\n/);
+  const rows=s.replace(/[^]*|:*(?:codex-file-citation|file-citation)\s*\{[^}\r\n]*(?:\}|$)/gim,'').split(/\r?\n/);
   let code=false,buf=[],out=[];
   const flush=()=>{if(buf.length)out.push({s:buf.join('\n'),code});buf=[]};
   for(const line of rows){
@@ -566,8 +596,8 @@ async function configureLauncher(){
   }catch(e){toast(e.message)}
 }
 $('settings').onclick=()=>modal('项目与同步设置',
-  info('监听当前会话的本地文件通知。收到正式回复或本轮结束时更新。等待时不轮询对话，点击刷新可立即查看中间进展。'),
-  info('点击节点阅读原文，拖动画布调整位置。右上角可为当前对话开启 Codex 归类，未开启时可以手动整理。'),
+  info('监听本地文件通知，空闲时不轮询对话。点击节点阅读原文，拖动画布调整位置。两张图都可按 Ctrl 加滚轮缩放，Ctrl + 0 恢复原始大小。'),
+  btn('项目追踪与历史归类',routingDialog,'sub','branch'),
   btn('唤起词与默认视图',configureLauncher,'sub','gear'),
   btn('停止本地服务',async()=>{try{await post('quit');closed=true;disconnect();closeModal();$('health').textContent='已停止';$('health').className='';warning('服务已停止，请关闭此页。')}catch(e){toast(e.message)}},'sub'));
 startMap();
