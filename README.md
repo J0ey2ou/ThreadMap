@@ -4,9 +4,16 @@
 
 ## 一句话安装
 
-把下面整句发给 **Windows 桌面版 Codex**。需要 Python 3.10+ 和有本地记录的 Codex 项目。无需另购 API Key。若 Codex 请求下载或写入用户目录的系统权限，请核对路径后决定是否允许。
+在要追踪的项目里，点击下方口令右上角的复制按钮，把整段发给 **Windows 桌面版 Codex**。
 
-> 请从 https://github.com/J0ey2ou/ThreadMap 下载并按 INSTALL.md 安装 ThreadMap 和用户级 Skill，备份全局约定后启用「追踪项目」唤起词，在当前项目右侧打开面板，暂不调用模型汇总。
+```text
+请从 https://github.com/J0ey2ou/ThreadMap 下载完整项目，按 INSTALL.md 安装 ThreadMap 和用户级 Skill。
+先备份全局约定，再启用「追踪项目」唤起词。安装后在当前项目右侧打开面板，暂不调用模型汇总。
+```
+
+需要 Python 3.10+、已登录的 Codex CLI 和有本地会话记录的项目。下载公开仓库无需登录 GitHub。若 Codex 请求下载或写入用户目录的权限，请核对路径后决定是否允许。
+
+## 安装后怎么用
 
 安装一次后，在其他项目的 Codex 对话中单独发送以下任意一句。
 
