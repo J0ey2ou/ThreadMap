@@ -86,12 +86,23 @@ class Tracking:
                 while not self.stop.is_set():
                     if not watcher.wait(25000):
                         continue
-                    try:
-                        self.dispatch(watcher.paths)
-                    except (OSError, sqlite3.Error, ValueError):
-                        self.error = "项目索引暂时不可用，请刷新检查。"
+                    self.notice(watcher.paths)
         except OSError:
             self.error = "项目文件通知已中断，请重新连接。"
+
+    def notice(self, paths):
+        # SQLite may be busy when the completion event and the index commit
+        # arrive together. Retry only the local read for that event, never a model call.
+        for delay in (0, .1, .4):
+            if self.stop.wait(delay):
+                return
+            try:
+                if self.dispatch(paths):
+                    self.error = ""
+                return
+            except (OSError, sqlite3.Error, ValueError):
+                continue
+        self.error = "项目索引暂时不可用，下一次会话通知时会重新检查。"
 
     def dispatch(self, paths):
         # A directory notification carries only names. Resolve to the exact project
@@ -100,7 +111,7 @@ class Tracking:
         targets = {p.home / "sessions" / path for path in paths
                    if path.suffix == ".jsonl" and UUID.fullmatch(path.stem[-36:])}
         if (paths and not targets) or not self.policy().get("enabled"):
-            return
+            return False
         known = p.threads()
         if targets and any(path.stem[-36:] not in known for path in targets):
             known = p.threads(force=True)
@@ -117,12 +128,13 @@ class Tracking:
                     if self.observed.get(key) == marker:
                         continue
                     self.observed[key] = marker
-            except (KeyError, OSError):
+            except (KeyError, FileNotFoundError):
                 continue
             with self.lock:
                 if key not in self.pending:
                     self.pending.add(key)
                     self.jobs.put(key)
+        return True
 
     def _work(self):
         while not self.stop.is_set():

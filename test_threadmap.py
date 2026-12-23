@@ -529,6 +529,28 @@ class Tests(TestCase):
             a.close()
             b.close()
 
+    @mock.patch("semantic.classify")
+    def test_index_contention_recovers_without_reissuing_inference(self,model):
+        tracker=self.api.tracking
+        with mock.patch.object(tracker,"start"):
+            self.track()
+        paths={Path(self.file.name)}
+        with mock.patch.object(tracker.stop,"wait",return_value=False):
+            with mock.patch.object(self.project,"threads",side_effect=sqlite3.OperationalError("busy")) as read:
+                tracker.notice(paths)
+                self.assertEqual(read.call_count,3)
+                self.assertTrue(tracker.error)
+            tracker.notice({Path("unrelated.tmp")})
+            self.assertTrue(tracker.error)
+            with mock.patch.object(tracker,"dispatch",side_effect=[PermissionError(),True]) as retry:
+                tracker.notice(paths)
+                self.assertEqual(retry.call_count,2)
+            self.assertFalse(tracker.error)
+            tracker.error="old index error"
+            tracker.notice(paths)
+            self.assertFalse(tracker.error)
+        model.assert_not_called()
+
     def test_loopback(self):
         with host(self.api) as server:
             thread=threading.Thread(target=server.serve_forever,daemon=True)
