@@ -20,6 +20,7 @@ from bridge import BridgeError, open_chat
 from projectmap import ProjectMap
 from reply import Replies
 import launcher
+import semantic
 from timeline import Project, pathkey
 
 ROOT = Path(__file__).resolve().parent
@@ -66,7 +67,7 @@ class Service:
                 status["auto"]=None  # project worker owns dispatch, including legacy clients
             return {"rev":rev,"project":p.root.name or str(p.root),"threads":index,
                     "workspace":self.key, "location":str(p.root),
-                    "routing":status,
+                    "routing":status,"outline":semantic.outline(turns),
                     "marker":data.reply_marker() if data else [],
                     "id":key,"turns":turns,"skipped":data.skipped if data else 0,
                     "parent":data.parent if data and data.parent in threads else None}
@@ -82,7 +83,7 @@ class Service:
 
     def action(self, kind, args):
         if kind == "/launch-check":
-            return {"path":str(self.project.root),"thread":self.initial,"version":"0.6"}
+            return {"path":str(self.project.root),"thread":self.initial,"version":launcher.VERSION}
         if kind == "/tracking":
             return self.tracking.change(args)
         if kind in ("/launcher","/configure-launcher"):
@@ -126,7 +127,8 @@ class Service:
             if kind == "/mark":
                 turn = turns[index]
                 mode = args.get("mode","auto")
-                if mode not in ("auto","main") and not any(t["id"] == mode for t in turns[:index]):
+                sections={"section:"+s["title"] for s in semantic.outline(turns)}
+                if mode not in ("auto","main","background") and mode not in sections and not any(t["id"] == mode for t in turns[:index]):
                     raise ValueError("请选择更早的轮次")
                 prior=self.labels.get(key+"."+turn["id"],{})
                 name=str(args.get("name") or "").strip()[:90] if "name" in args else prior.get("name","")

@@ -1,10 +1,10 @@
-# 安装 ThreadMap 0.6
+# 安装 ThreadMap 0.7.0
 
 适用于 Windows 本机 Codex 桌面端、Python 3.10 以上和已登录的 Codex CLI。整个应用只使用 Python 标准库。网页版与云端独占会话没有本地会话文件。安装到用户目录后，原下载目录可以移动。每个用户独立登录并使用自己的额度。
 
 ## 给 Codex 的安装步骤
 
-用户要求安装时，在原始项目中记录工作目录，保持当前会话的 CODEX_THREAD_ID 和 CODEX_HOME。以下操作不要求用户在每个项目复制文件。只请求下载时保留下载副本，勿擅自安装。安装或仅预览不授予项目追踪权限。用户在对应项目单独发送「追踪项目」、自定义唤起词或明确调用启动 Skill 开启追踪时，启用该目录下已有和新建对话的新回复归类，每轮完成后额外调用一次 Codex。暂停设置会保留。历史归类、项目汇总与发送批注需分别确认。
+用户要求安装时，在原始项目中记录工作目录，保持当前会话的 CODEX_THREAD_ID 和 CODEX_HOME。以下操作不要求用户在每个项目复制文件。只请求下载时保留下载副本，勿擅自安装。安装或仅预览不授予项目追踪权限。用户在对应项目说「追踪项目」「继续追踪项目」、使用自定义唤起词或以近义表达要求开始或继续跟踪时，启用该目录下已有和新建对话的新回复归类，每轮完成后额外调用一次 Codex。暂停设置会保留。历史归类、项目汇总与发送批注需分别确认。
 
 1. 确认是 Windows 本机环境。确认可运行 Python 3.10+，可用 `py -3` 代替 `python`。检查 Codex CLI 和当前会话的本地索引。缺少依赖时说明原因。不要索取 API 密钥。
 2. 从 `https://github.com/J0ey2ou/ThreadMap` 下载完整仓库到新的空目录，避免覆盖用户文件。可以使用 Git 克隆，也可以解压 GitHub 的 [main 分支 ZIP](https://github.com/J0ey2ou/ThreadMap/archive/refs/heads/main.zip)。先查看 README.md、launcher.py 和启动 Skill，确认安装内容。请勿仅下载 skills 子目录。
@@ -29,6 +29,8 @@ python -I -B -X utf8 launcher.py --install --rule on --phrases "追踪项目,项
 
 ## 更新与移除
 
-更新时先在面板停止本地服务，再从新版本根目录执行 `python -I -B -X utf8 launcher.py --install`，保留已有唤起词和视图偏好。
+更新时先在面板停止本地服务，再从新版本根目录执行 `python -I -B -X utf8 launcher.py --install`，保留已有唤起词和视图偏好。启用了唤起规则的旧版会先备份全局约定，再将 ThreadMap 自己生成的固定口令规则更新为自然语言规则。手动改写的规则不会被覆盖。若现有对话仍使用旧规则，重开 Codex 以重新加载。
+
+旧版对话可在「对话图谱 → 重整主线」核对范围和次数后重新归类。升级本身不重发历史问答，也不触发项目汇总。
 
 只想停用短语时，在面板中选择「只使用 Skill」并保存。或者在仓库根目录执行 `python -I -B -X utf8 launcher.py --rule off`，确认全局唤起段落已经移除。完全卸载时，停止服务，将本次安装的 `skills/track-project` 与 `threadmap/app` 移出 Codex 用户目录。备份、设置、服务链接及 `%LOCALAPPDATA%/ThreadMap` 下的个人摘要单独保留，可自行决定是否清理。请勿删除 Codex 目录或其他 Skill。

@@ -110,6 +110,34 @@ function startMap(){
   }).observe(pane);
 }
 
+function visibleOutline(rows){
+  const q=findText();
+  return (state.outline||[]).filter(part=>
+    (!q&&filter!=='pin')||(q&&filter!=='pin'&&(part.title+' '+part.summary).toLowerCase().includes(q))
+    ||rows.some(t=>t.section===part.title));
+}
+
+function graphGroups(rows,index){
+  const byId=new Map(rows.map(t=>[t.id,t]));
+  const main=visibleOutline(rows).map((s,i)=>({...s,id:'outline:'+i,kind:'main',frame:true,messages:[]}));
+  const roots=new Map(main.map(t=>[t.title,t.id]));
+  const children=new Map(),independent=[];
+  const auxiliary=t=>t.kind==='framework'||t.kind==='background';
+  const showAll=filter==='pin'||!!findText();
+  for(const t of rows){
+    if(!showAll&&auxiliary(t))continue;
+    const parent=byId.get(t.parent);
+    const key=parent&&index.get(parent.id)<index.get(t.id)&&(showAll||!auxiliary(parent))
+      ?parent.id:roots.get(t.section);
+    if(key){
+      if(!children.has(key))children.set(key,[]);
+      children.get(key).push(t);
+    }else if(t.kind==='main')main.push(t);
+    else independent.push(t);
+  }
+  return {main,children,independent};
+}
+
 function drawGraph(rows,origin){
   mapRows=rows;mapOrigin=origin;
   const pane=$('viewport'),surface=$('canvas');
@@ -123,15 +151,7 @@ function drawGraph(rows,origin){
   const wide=layoutWidth>=735;
   const width=Math.max(306,layoutWidth);
   const index=new Map(state.turns.map((t,i)=>[t.id,i+1]));
-  const byId=new Map(rows.map(t=>[t.id,t]));
-  const main=[],children=new Map(),independent=[];
-  rows.forEach(t=>{
-    if(t.parent&&byId.has(t.parent)&&index.get(t.parent)<index.get(t.id)){
-      if(!children.has(t.parent))children.set(t.parent,[]);
-      children.get(t.parent).push(t);
-    }else if(t.kind==='main')main.push(t);
-    else independent.push(t);
-  });
+  const {main,children,independent}=graphGroups(rows,index);
   const xml='http://www.w3.org/2000/svg';
   const svg=document.createElementNS(xml,'svg');
   svg.setAttribute('class','roads');svg.setAttribute('aria-hidden','true');
@@ -168,7 +188,7 @@ function drawGraph(rows,origin){
     place(item,x+3,y,w,34);
   }
   function group(t,x,y,depth=0){
-    const side=!!t.parent,live=t.status==='running',waiting=t.kind==='pending';
+    const side=t.kind==='branch',live=t.status==='running',waiting=t.kind==='pending';
     const w=side?Math.min(nodeW,wide?247:Math.max(180,width-x-24)):nodeW;
     const relatives=children.get(t.id)||[];
     const focusQuotes=new Set(relatives.map(r=>r.focus?.quote).filter(Boolean));
@@ -177,17 +197,18 @@ function drawGraph(rows,origin){
     const details=(t.points||[]).filter(p=>hidden||!sections.some(s=>s.raw===p.section));
     const head=details.length?72:t.summary?h:73;
     const height=head+(details.length?details.length*24+15:0);
-    const idx=index.get(t.id);
-    const n=btn('',()=>read(t.id),'topic'+(side?' follow':'')+(waiting?' pending':'')+(live?' ongoing':'')+(selected===t.id?' focus':''));
+    const targetId=t.frame?t.source:t.id,idx=index.get(targetId);
+    const muted=t.kind==='background'||t.kind==='framework';
+    const n=btn('',()=>read(targetId),'topic'+(side?' follow':'')+((waiting||muted)?' pending':'')+(live?' ongoing':'')+(selected===targetId?' focus':''));
     n.title=t.title+(t.summary?'\n'+t.summary:'');
     const meta=tag('span','mapMeta');
-    meta.append(tag('b','',nodeLabel(t)));
+    meta.append(tag('b','',t.frame?'主线 '+String(main.indexOf(t)+1).padStart(2,'0'):nodeLabel(t)));
     if(side&&(t.focus||t.anchor)){
       const label=t.focus?.text.includes('：')?t.focus.text.split('：')[0]:t.focus?.text||t.anchor;
       meta.append(tag('span','originName','· '+label));
     }
     if(t.pinned)meta.append(icon('pin'));
-    meta.append(tag('small','',live?'回答中':'第 '+idx+' 轮'));
+    meta.append(tag('small','',live?'回答中':(t.frame?'来源第 ':'第 ')+idx+' 轮'));
     n.append(meta,tag('span','mapTitle',live&&t.source==='waiting'?'等待本轮回答完成':t.title));
     if(t.summary&&!details.length)n.append(tag('span','mapSummary',t.summary));
     if(details.length){
@@ -295,10 +316,11 @@ function drawGraph(rows,origin){
     lastExcerpt=t.parent?null:{x,y:ay};
     y=group(t,x,cy)+12;
   });
-  if(!rows.length){
-    place(tag('p','empty',state.turns.length?'没有匹配的节点':'此项目暂无本地对话，打开对话后点击刷新。'),8,42,width-16,90);
+  if(!main.length&&!independent.length){
+    const note=rows.length?'这段对话还没有明确主线。可在上方查看背景设置。':'没有匹配的节点';
+    place(tag('p','empty',state.turns.length?note:'此项目暂无本地对话，打开对话后点击刷新。'),8,42,width-16,90);
   }
-  const fullHeight=maxY+35;
+  const fullHeight=maxY+65;
   svg.setAttribute('width',maxX);svg.setAttribute('height',fullHeight);
   surface.style.width=maxX+'px';surface.style.height=fullHeight+'px';
   surface.replaceChildren(frag);

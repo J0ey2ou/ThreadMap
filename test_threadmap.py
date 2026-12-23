@@ -493,7 +493,12 @@ class Tests(TestCase):
         model.side_effect=self.fake_route
         other=Service(Project(self.root,self.home),self.source,self.api.state)
         a,b=self.api.tracking,other.tracking
-        self.track()
+        # The launcher POST finishes before the next answer. Its request thread
+        # must be free to exit without cancelling the project's first notification.
+        starter=threading.Thread(target=self.track)
+        starter.start()
+        starter.join(timeout=8)
+        self.assertFalse(starter.is_alive())
         b.start()
         try:
             self.assertTrue(a.watcher.is_alive() and b.watcher.is_alive())
@@ -517,9 +522,13 @@ class Tests(TestCase):
                         event("task_complete",turn_id=target).replace(b"2026-01-01T00:00:00Z",
                             datetime.now(timezone.utc).isoformat().encode()))
             deadline=time.monotonic()+6
-            while not self.api.routing.load(tid)["nodes"] and time.monotonic()<deadline:
+            while time.monotonic()<deadline and (tid not in a.observed or tid not in b.observed
+                                                   or not self.api.routing.load(tid)["nodes"]):
                 time.sleep(.03)
             self.assertIn(target,self.api.routing.load(tid)["nodes"])
+            self.assertIn(tid,a.observed)
+            self.assertIn(tid,b.observed)
+            self.assertFalse(a.error)
             self.assertIn("当前项目",str(model.call_args.args[0]))
             self.assertNotIn("其他项目",str(model.call_args.args[0]))
             self.assertEqual(model.call_count,1)
@@ -550,6 +559,119 @@ class Tests(TestCase):
             tracker.notice(paths)
             self.assertFalse(tracker.error)
         model.assert_not_called()
+
+    def paper(self):
+        pairs=[
+            ("文件统一放在E盘，原来的不动","好，之后保留原件。"),
+            ("先核对公园边界","两处边界重复。"),
+            ("文章先谈空间分布再谈出行时间","按这两个问题组织全文。"),
+            ("核算步行时间","按步行路网完成了核对。"),
+            ("第4轮为什么排除封闭道路","行人不能通行。"),
+            ("把出行时间改为出行障碍并移至第一节","已经调整论证顺序。"),
+            ("从空间分布拆出边界核对一节","边界调整独立成节。")]
+        keys=[uid() for _ in pairs]
+        with self.file.open("wb") as f:
+            for k,(q,a) in zip(keys,pairs):
+                f.write(event("task_started",turn_id=k)+message("UserMessage",q)+
+                        message("AgentMessage",a,"final_answer")+event("task_complete",turn_id=k))
+        def item(i,kind,title,section=None,parent=None):
+            return dict(id=keys[i-1],kind=kind,title=title,summary="本轮已核对相关内容。",
+                        section=section,parent=parent,anchor=None,focus=None,points=[])
+        def part(title,source,previous=(),members=()):
+            return dict(title=title,source=source,summary="回答该部分的研究问题。",
+                        previous=list(previous),members=list(members))
+        a=part("空间分布",3)
+        b=part("出行时间",3)
+        c=part("出行障碍",6,["出行时间"])
+        d=part("边界核对",7,members=[2])
+        first={"outline":[a,b],"nodes":[item(1,"main","统一文件保存目录"),
+            item(2,"branch","识别重复边界","空间分布"),item(3,"framework","确定文章的两个论题"),
+            item(4,"branch","按路网复核时长","出行时间")]}
+        last={"outline":[c,a,d],"nodes":[item(5,"branch","明确步行范围","出行障碍",keys[3]),
+            item(6,"framework","将出行障碍前置"),item(7,"framework","单列边界检查")]}
+        return keys,first,last
+
+    @mock.patch("semantic.classify")
+    def test_outline_rebuild_order_split_rollback_and_override(self,model):
+        keys,first,last=self.paper()
+        model.side_effect=[first,last]
+        req={"op":"rebuild","id":self.source,"confirm":True,"revision":self.read()["routing"]["revision"]}
+        self.assertEqual(self.api.action("/routing",req),{"count":7})
+        data=self.read()
+        self.assertFalse(data["routing"]["legacy"])
+        self.assertEqual([s["title"] for s in data["outline"]],["出行障碍","空间分布","边界核对"])
+        self.assertEqual([s["source"] for s in data["outline"]],[keys[5],keys[2],keys[6]])
+        self.assertEqual([t["kind"] for t in data["turns"]],
+                         ["background","branch","framework","branch","branch","framework","framework"])
+        self.assertEqual([t["section"] for t in data["turns"]],
+                         [None,"边界核对",None,"出行障碍","出行障碍",None,None])
+        self.assertEqual(data["turns"][4]["parent"],keys[3])
+        packet=model.call_args.args[0]
+        self.assertEqual(packet["outline"][1]["title"],"出行时间")
+        self.assertEqual(packet["outline"][0]["source"],3)
+        self.assertNotIn("两处边界重复",str(packet["turns"]))
+        self.assertEqual(self.api.action("/project-map",{})["chats"][0]["label"],"出行障碍")
+        mark={"id":self.source,"turn":keys[1],"mode":"section:空间分布","pinned":True}
+        self.api.action("/mark",mark)
+        self.assertEqual(self.read()["turns"][1]["section"],"空间分布")
+        self.assertRaises(ValueError,self.api.action,"/mark",{**mark,"mode":"section:未讨论的章节"})
+        self.api.action("/mark",{**mark,"mode":"background"})
+        self.assertEqual(self.read()["turns"][1]["kind"],"background")
+        with self.file.open("ab") as f:
+            f.write(event("thread_rolled_back",num_turns=3))
+        self.assertEqual([s["title"] for s in self.read()["outline"]],["空间分布","出行时间"])
+        self.assertEqual(self.read()["turns"][3]["section"],"出行时间")
+        self.assertRaises(ValueError,self.api.action,"/routing",req)
+        self.assertEqual(model.call_count,2)
+
+    @mock.patch("semantic.classify")
+    def test_rebuild_requires_confirmation_and_is_atomic(self,model):
+        keys,first,last=self.paper()
+        model.side_effect=[first,first,ValueError("bad batch")]
+        req={"op":"rebuild","id":self.source,"revision":self.read()["routing"]["revision"]}
+        self.assertRaises(ValueError,self.api.action,"/routing",req)
+        model.assert_not_called()
+        self.api.action("/routing",{"op":"history","id":self.source,"confirm":True})
+        previous=self.api.routing.load(self.source)["nodes"]
+        self.assertRaises(ValueError,self.api.action,"/routing",{**req,"confirm":True})
+        self.assertEqual(previous,self.api.routing.load(self.source)["nodes"])
+        self.assertEqual(self.read()["routing"]["missing"],3)
+        self.assertFalse(self.read()["routing"]["enabled"])
+
+    def test_legacy_storage_rule_and_real_framework_sources(self):
+        keys,first,last=self.paper()
+        rows=self.read()["turns"][:4]
+        payload=semantic.packet(rows,keys[:4])
+        record=first["nodes"][0].copy()
+        record.pop("section")
+        record["signature"]=semantic.signature(rows[0])
+        self.api.routing.save(self.source,{"enabled":False,"nodes":{keys[0]:record},"attempted":{}})
+        self.assertTrue(self.read()["routing"]["legacy"])
+        self.assertEqual(self.read()["turns"][0]["kind"],"background")
+        self.api.action("/mark",{"id":self.source,"turn":keys[0],"mode":"main"})
+        self.assertEqual(self.read()["turns"][0]["kind"],"main")
+        self.assertFalse(semantic.storage_only("实现保存目录设置","请开发一个选择文件夹的功能"))
+        self.assertFalse(semantic.storage_only("设置图表输出路径","请计算面积并把图表放在E盘"))
+        for bad in ({"source":1},{"source":2},{"source":90},{"members":[1]},
+                    {"members":[8]},{"previous":["未提过"]},{"title":"出行时间"}):
+            plan=[{**first["outline"][0],**bad},first["outline"][1]]
+            self.assertRaises(ValueError,semantic.validate,{**first,"outline":plan},payload)
+        self.assertRaises(ValueError,semantic.validate,{**first,"outline":[]},payload)
+
+    @mock.patch("semantic.classify")
+    def test_incremental_outline_controls_main_and_previous_work(self,model):
+        keys,first,last=self.paper()
+        model.return_value=first
+        self.api.action("/routing",{"op":"history","id":self.source,"confirm":True})
+        rows=self.read()["turns"]
+        packet=semantic.packet(rows[:5],keys[4:5])
+        self.assertEqual(len(packet["outline"]),2)
+        self.assertEqual(len(packet["turns"]),1)
+        node={**last["nodes"][0],"section":"出行时间"}
+        self.assertEqual(semantic.validate({"nodes":[node],"outline":[]},packet)[keys[4]]["kind"],"branch")
+        wrong={**node,"parent":None,"kind":"main","section":None}
+        self.assertEqual(semantic.validate({"nodes":[wrong],"outline":[]},packet)[keys[4]]["kind"],"pending")
+        self.assertRaises(ValueError,semantic.validate,{"nodes":[last["nodes"][0]],"outline":[]},packet)
 
     def test_loopback(self):
         with host(self.api) as server:

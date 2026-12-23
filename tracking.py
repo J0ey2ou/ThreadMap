@@ -56,7 +56,8 @@ class Tracking:
                 os.replace(tmp, self.file)
                 s.version += 1
         self.start()
-        return {"enabled":bool(self.policy().get("enabled")), "error":self.error}
+        enabled=bool(self.policy().get("enabled"))
+        return {"enabled":enabled, "error":self.error if enabled else ""}
 
     def start(self):
         if not self.policy().get("enabled"):
@@ -65,30 +66,34 @@ class Tracking:
             if self.watcher and self.watcher.is_alive():
                 return
             self.started = time.time()
-            try:
-                watcher = Changes(self.service.project.home / "sessions", directory=True, recursive=True)
-            except OSError:
-                self.error = "项目文件通知不可用，请重新打开面板或手动整理。"
-                return
-            self.error = ""
+            ready = threading.Event()
             if not self.watcher:
                 threading.Thread(target=self._work, daemon=True).start()
-            self.watcher = threading.Thread(target=self._watch, args=(watcher,), daemon=True)
+            self.watcher = threading.Thread(target=self._watch, args=(ready,), daemon=True)
             self.watcher.start()
+            if not ready.wait(5):
+                self.error = "项目文件通知启动超时，请重新打开面板。"
 
     def close(self):
         self.stop.set()
         self.jobs.put(None)
 
-    def _watch(self, watcher):
+    def _watch(self, ready):
+        # Windows cancels outstanding directory I/O when the issuing thread
+        # exits. Arm the first read here, never on the short-lived HTTP thread.
         try:
-            with watcher:
+            with Changes(self.service.project.home / "sessions", directory=True, recursive=True) as watcher:
+                self.error = ""
+                ready.set()
                 while not self.stop.is_set():
                     if not watcher.wait(25000):
                         continue
                     self.notice(watcher.paths)
         except OSError:
-            self.error = "项目文件通知已中断，请重新连接。"
+            self.error = ("项目文件通知已中断，请重新连接。" if ready.is_set()
+                          else "项目文件通知不可用，请重新打开面板或手动整理。")
+        finally:
+            ready.set()
 
     def notice(self, paths):
         # SQLite may be busy when the completion event and the index commit

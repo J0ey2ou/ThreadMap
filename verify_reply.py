@@ -112,6 +112,20 @@ stream_max_retries = 0
         assert any(m["body"]=="fixture result" for m in after[-1]["messages"]),after[-1]
         assert list(proj.threads(force=True))==[parent]
         print("Verified: quote from turn 1 appended as turn 3, turn 2 retained. No branch.")
+        server.fixture=json.dumps({"outline":[
+            {"title":"Walkability","summary":"Walking distance to parks","source":2,"previous":[],"members":[]}],
+            "nodes":[{"id":turn,"kind":kind,"parent":None,"anchor":None,"title":"Topic "+str(i),
+                      "summary":"Synthetic transcript","points":[],"focus":None,
+                      "section":"Walkability" if kind=="branch" else None}
+                     for i,(turn,kind) in enumerate(zip(ids+[result["turn"]],["background","framework","branch"]))]})
+        request={"op":"rebuild","id":parent,"confirm":True,
+                 "revision":service.snapshot(parent,None)["routing"]["revision"]}
+        assert service.action("/routing",request)["count"]==3
+        arranged=service.snapshot(parent,None)
+        assert arranged["outline"][0]["source"]==ids[1]
+        assert arranged["turns"][0]["kind"]=="background"
+        assert arranged["turns"][2]["section"]=="Walkability"
+        print("Offline structured route kept background separate and resolved the outline source.")
         view,_,items,_=service.projectmap.inventory()
         ref=next(r for r,obj in items.items() if obj["number"]==3)
         server.fixture=json.dumps({"overview":"Local integration check","nodes":[
@@ -135,7 +149,7 @@ if __name__=="__main__":
             with patch.dict(os.environ,{"OPENAI_API_KEY":"test-only","CODEX_API_KEY":"test-only",
                      "OPENAI_BASE_URL":"http://127.0.0.1:%d/v1"%server.server_port,"CODEX_THREAD_ID":""}):
                 verify(server)
-            assert server.requests==2
+            assert server.requests==3
         finally:
             server.shutdown()
             worker.join()

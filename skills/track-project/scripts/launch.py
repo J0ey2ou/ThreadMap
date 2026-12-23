@@ -29,7 +29,7 @@ def probe(url,project,thread):
             return False
         data=json.loads(response.read(8192))
         return (data.get("thread")==thread and Path(data["path"])==project
-                and data.get("version")=="0.6")
+                and data.get("version")=="0.7.0")
     except (OSError,ValueError,http.client.HTTPException,KeyError):
         return False
     finally:

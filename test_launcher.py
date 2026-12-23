@@ -43,6 +43,39 @@ class LauncherTests(TestCase):
         launcher.change(self.home,["进度地图"],"chat",False)
         self.assertEqual(self.instruction.read_bytes(),self.original)
 
+    def test_upgrade_legacy_rule_keeps_override_aliases_and_backup(self):
+        override=self.home/"AGENTS.override.md"
+        prefix=b"\xef\xbb\xbf# Before\r\n\r\n"
+        suffix=b"\r\n\r\n# After\r\n"
+        names=["看进度图","我的面板"]
+        override.write_bytes(prefix)
+        launcher.change(self.home,names,"chat",True,install=True)
+        old=launcher.legacy_rule_text(names).replace("\n","\r\n").encode()
+        previous=prefix+old+suffix
+        override.write_bytes(previous)
+        config=self.home/"threadmap"/"launcher.json"
+        marker=json.loads(config.read_text("utf8"))
+        marker["version"]="ThreadMap 0.6"
+        config.write_text(json.dumps(marker),encoding="utf8")
+        backups=self.home/"threadmap"/"backups"
+        before=set(backups.glob("*.bak"))
+        for _ in range(2):
+            subprocess.run([sys.executable,"-I","-B","-X","utf8",str(launcher.BASE/"launcher.py"),"--install"],
+                env={**os.environ,"CODEX_HOME":str(self.home)},capture_output=True,check=True)
+        new=launcher.rule_text(names).replace("\n","\r\n").encode()
+        self.assertNotEqual(old,new)
+        self.assertEqual(override.read_bytes(),prefix+new+suffix)
+        self.assertEqual(self.instruction.read_bytes(),self.original)
+        self.assertEqual([p.read_bytes() for p in set(backups.glob("*.bak"))-before],[previous])
+        self.assertEqual(launcher.preferences(self.home),dict(installed=True,phrases=names,view="chat",rule=True))
+
+    def test_legacy_user_edits_are_protected(self):
+        self.install()
+        raw=(launcher.legacy_rule_text(["追踪项目"]).replace("项目面板","自定义标题")+"\n").encode()
+        self.instruction.write_bytes(raw)
+        self.assertRaises(ValueError,self.install)
+        self.assertEqual(self.instruction.read_bytes(),raw)
+
     def test_guard_user_edits_and_aliases(self):
         for names in ([],[""],["单"],["x\n# new instructions"],["$cmd"],["abc; do it"]):
             self.assertRaises(ValueError,launcher.normalize,names)
@@ -88,11 +121,11 @@ class LauncherTests(TestCase):
                 raise AssertionError(proc.stderr[:180])
             return json.loads(proc.stdout)
 
-        def post(url,endpoint):
+        def post(url,endpoint,payload=None):
             origin,fragment=url.split("/#")
             conn=http.client.HTTPConnection(origin.split("//")[1],timeout=4)
             try:
-                conn.request("POST",endpoint,"{}",{"Origin":origin,"Content-Type":"application/json",
+                conn.request("POST",endpoint,json.dumps(payload or {}),{"Origin":origin,"Content-Type":"application/json",
                     "X-ThreadMap":fragment.split("/")[0]})
                 res=conn.getresponse()
                 self.assertEqual(res.status,200)
@@ -116,7 +149,19 @@ class LauncherTests(TestCase):
                 self.assertEqual(repeat["view"],"chat")
                 self.assertTrue(repeat["reused"])
                 self.assertEqual(repeat["tracking"],"active")
-                self.assertTrue(post(repeat["url"],"/sync")["routing"]["project"])
+                active=post(repeat["url"],"/sync")["routing"]
+                self.assertTrue(active["project"])
+                self.assertEqual(active["watchError"],"")
+                follow=call(folder,tid,"auto")
+                self.assertEqual(follow["url"],initial["url"])
+                self.assertEqual(follow["tracking"],"active")
+                self.assertTrue(follow["reused"])
+                post(initial["url"],"/tracking",{"id":tid,"op":"pause","confirm":True})
+                paused=call(folder,tid,"auto")
+                self.assertTrue(paused["reused"])
+                self.assertEqual(paused["tracking"],"paused")
+                self.assertEqual(paused["url"],initial["url"])
+                self.assertFalse(post(paused["url"],"/sync")["routing"]["project"])
             self.assertNotEqual(opened[0],opened[1])
             self.assertRaises(AssertionError,call,roots[0][0],roots[1][1],"auto")
         finally:

@@ -120,6 +120,10 @@ class ProjectMap:
                     unavailable+=1
                     continue
                 labels=self.service.routing.load(tid)["nodes"]
+                routed=self.service.routing.rows(tid,turns,{"nodes":labels})
+                plan=semantic.outline(routed)
+                if plan:
+                    chat["label"]=plan[0]["title"]
                 for number,row in enumerate(turns,1):
                     if not semantic.eligible(row):
                         running+=int(row["status"]=="running")
@@ -130,8 +134,8 @@ class ProjectMap:
                     node=labels.get(row["id"],{})
                     edit=self.service.labels.get(tid+"."+row["id"],{})
                     title=edit.get("name") or (node.get("signature")==sig and node.get("title"))
-                    if title:
-                        if not chat["topics"]:
+                    if title and routed[number-1]["kind"]!="background":
+                        if not chat["topics"] and not plan:
                             chat["label"]=title
                         chat["topics"].append({"id":tid,"turn":row["id"],"number":number,"title":title})
                     if row["id"].startswith("local-"):

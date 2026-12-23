@@ -46,3 +46,21 @@ for(const [name,label] of [['viewport','resetZoom'],['projectBody','projectZoom'
   assert.equal($(label).textContent,'100%');
 }
 console.log("Wheel, bounds, cursor anchoring and reset passed for both diagrams.");
+
+// A later outline can place turn 6 before turn 2 without inventing turn IDs.
+const turns=[
+  {id:'1',kind:'background'},{id:'2',kind:'framework'},
+  {id:'3',kind:'branch',section:'空间分布'},
+  {id:'4',kind:'branch',section:'出行障碍'},
+  {id:'5',kind:'branch',parent:'4',section:'出行障碍'},
+  {id:'6',kind:'framework'}
+];
+Object.assign(context,{state:{turns,outline:[{title:'出行障碍',source:'6'},{title:'空间分布',source:'2'}]},
+  findText:()=>'',filter:'all',index:new Map(turns.map((t,i)=>[t.id,i]))});
+const layout=vm.runInContext('graphGroups(state.turns,index)',context);
+assert.equal(layout.main.map(t=>t.source).join(','),'6,2');
+assert.equal(layout.children.get(layout.main[0].id)[0].id,'4');
+assert.equal(layout.children.get('4')[0].id,'5');
+assert.equal(layout.children.get(layout.main[1].id)[0].id,'3');
+assert.equal(layout.independent.length,0);
+console.log('Framework order, background separation and nested follow-ups passed.');

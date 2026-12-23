@@ -72,12 +72,12 @@ function routingStatus(){
   el.setAttribute('aria-pressed',String(!!r?.enabled));
   el.title=r?.watchError||r?.error||'项目追踪与历史归类';
   const hint=$('routeHint');
-  hint.hidden=!r?.missing||!state.id;
+  hint.hidden=!(r?.missing||r?.legacy)||!state.id;
   if(!hint.hidden){
     $('routeMessage').textContent=r.busy||processing()?'Codex 正在归类…':
-      r.error?'归类未完成，已保留本地摘录':r.missing+' 轮仅显示本地摘录';
+      r.error?'归类未完成，已保留原记录':r.legacy?'旧版归类可按最新框架重整':r.missing+' 轮仅显示本地摘录';
     $('historyButton').disabled=processing()||r.busy;
-    $('historyButton').textContent='整理历史';
+    $('historyButton').textContent=r.legacy?'重整主线':'整理历史';
   }
 }
 async function routeAction(op){
@@ -88,9 +88,10 @@ async function routeAction(op){
   try{
     const project=['resume','pause'].includes(op);
     const targets=op==='history'?state.routing.targets:undefined;
-    const r=await post(project?'tracking':'routing',{id,op,turn,targets,confirm:op!=='auto'});
+    const revision=op==='rebuild'?state.routing.revision:undefined;
+    const r=await post(project?'tracking':'routing',{id,op,turn,targets,revision,confirm:op!=='auto'});
     if(key!==workspace+'/'+state.id)return;
-    if(op==='history')toast('已整理 '+r.count+' 轮问答');
+    if(op==='history'||op==='rebuild')toast('已整理 '+r.count+' 轮问答');
     if(op==='enable')toast('这条对话的新回复将自动归类');
     if(op==='disable')toast('已暂停此对话');
     if(project)toast(r.error||(r.enabled?'本项目新回复将自动归类':'已暂停本项目的自动归类'));
@@ -107,12 +108,12 @@ function routingDialog(){
   if(!r||!id)return;
   const action=(text,op,primary=false)=>btn(text,()=>{
     closeModal();
-    if(ws!==workspace||state.id!==id||(op==='history'&&state.routing!==r)){toast('对话已更新，请重新核对');return}
+    if(ws!==workspace||state.id!==id||(['history','rebuild'].includes(op)&&state.routing!==r)){toast('对话已更新，请重新核对');return}
     routeAction(op);
   },primary?'primary':'sub');
   list.push(info('「'+state.project+'」'+(r.project?'已开启项目追踪。':'未开启项目追踪。')+
     '服务运行时，本目录已有和新建对话的每轮新回复完成后，额外调用 Codex 1 次。不会生成跨对话项目汇总。'));
-  list.push(info('仅发送本轮提问、最终回答及同一对话的节点摘要和章节。问答可能包含私人信息。结果保存在本机。'));
+  list.push(info('自动归类只发送本轮提问、最终回答及同一对话的框架、节点摘要和章节。问答可能包含私人信息。结果保存在本机。'));
   if(r.watchError||r.error)list.push(info(r.watchError||r.error));
   if(processing()||r.busy)list.push(info('正在整理当前对话，完成后会自动显示。'));
   if(!r.project)list.push(action(r.paused?'恢复本项目追踪':'开启本项目追踪','resume',true));
@@ -120,15 +121,23 @@ function routingDialog(){
   if(!r.busy&&!processing()){
     if(r.project||r.enabled)list.push(action(r.enabled?'仅暂停当前对话':'恢复当前对话归类',r.enabled?'disable':'enable'));
     list.push(info('当前对话已归类 '+r.processed+' 轮，'+r.missing+' 轮完整问答未整理。缺少提问、未完成和中断的记录不计入。'));
-    if(r.missing)list.push(action('整理前 '+r.targets.length+' 轮未归类问答 · 额外 1 次调用','history',true));
+    if(r.missing)list.push(action('整理前 '+r.targets.length+' 轮未归类问答 · 额外 1 次调用','history',!r.legacy));
+    if(r.processed){
+      const count=r.processed+r.missing;
+      list.push(info('重整主线会把当前对话全部 '+count+' 轮完整问答分批交给 Codex，按最新框架重新归类。保留手工标记，整次成功才替换原图。'));
+      list.push(action('重整主线 · 额外 '+Math.ceil(count/4)+' 次调用','rebuild',!!r.legacy));
+    }
   }
   modal('项目追踪与历史归类',...list);
 }
 $('routing').onclick=routingDialog;
 $('historyButton').onclick=routingDialog;
 function nodeLabel(t){
+  if(t.kind==='framework')return '框架调整';
+  if(t.kind==='background')return '背景设置';
   if(t.parent)return '追问第 '+numbered(t.parent)+' 轮';
   if(t.kind==='main')return '主线';
+  if(t.section)return '分支';
   if(t.status==='running')return '生成中';
   if(t.status==='interrupted')return '已中断';
   if(t.source==='incomplete')return t.messages.some(m=>m.kind==='user')?'缺少回复':'缺少提问';
@@ -220,19 +229,34 @@ async function sync(force=false){
   }
 }
 function findText(){return $('search').value.trim().toLowerCase()}
+function contextLinks(){
+  const nav=$('contextLinks');
+  nav.replaceChildren();
+  for(const [kind,title] of [['framework','框架沿革'],['background','背景设置']]){
+    const items=state.turns.filter(t=>t.kind===kind);
+    if(!items.length)continue;
+    nav.append(btn(title+' · '+items.length,()=>modal(title,...items.map(t=>{
+      const link=btn('',()=>{closeModal();read(t.id)},'contextItem');
+      link.append(tag('small','','第 '+numbered(t.id)+' 轮'),tag('b','',t.title),tag('span','',t.summary));
+      return link;
+    }))));
+  }
+  nav.hidden=!nav.childElementCount;
+}
 function drawRoute(){
   const root=$('route'),q=findText(),frag=document.createDocumentFragment();
   const oldTop=root.scrollTop;
   const count=state.turns.length,branches=state.turns.filter(t=>t.kind==='branch').length;
-  const mains=state.turns.filter(t=>t.kind==='main').length;
-  $('total').textContent=mains+' 主线 · '+branches+' 追问'+(count>mains+branches?' · '+(count-mains-branches)+' 其他':'');
+  const mains=state.turns.filter(t=>t.kind==='main').length+(state.outline||[]).length;
+  $('total').textContent=mains+' 主线 · '+branches+' 分支 · '+count+' 轮';
+  contextLinks();
   const active=state.threads.find(x=>x.id===state.id);
   const origin=active?.fromId||state.parent;
   if(origin&&state.threads.some(x=>x.id===origin)){
     frag.append(btn('返回来源对话',()=>switchTo(origin,active?.through),'sub','back'));
   }
   const rows=state.turns.filter(t=>(filter!=='pin'||t.pinned)&&(filter!=='main'||t.kind==='main')
-    &&(!q||[t.title,t.summary,...t.files,...t.messages.map(m=>m.body)].some(s=>s.toLowerCase().includes(q))));
+    &&(!q||[t.title,t.summary,t.section||'',...t.files,...t.messages.map(m=>m.body)].some(s=>s.toLowerCase().includes(q))));
   document.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(filter===b.dataset.filter)));
   $('graphMode').setAttribute('aria-pressed',String(mode==='graph'));
   $('listMode').setAttribute('aria-pressed',String(mode==='list'));
@@ -242,7 +266,14 @@ function drawRoute(){
     drawGraph(rows,origin);
     return;
   }
-  if(!rows.length)frag.append(tag('p','empty',count?'没有匹配的节点':'当前项目还没有可读的本地对话。打开 Codex 在此目录提问后会自动更新。'));
+  if(filter==='main'){
+    for(const part of visibleOutline(rows)){
+      const link=btn('',()=>read(part.source),'contextItem');
+      link.append(tag('small','','主线 · 来源第 '+numbered(part.source)+' 轮'),tag('b','',part.title),tag('span','',part.summary));
+      frag.append(link);
+    }
+  }
+  if(!rows.length&&!frag.childElementCount)frag.append(tag('p','empty',count?'没有匹配的节点':'当前项目还没有可读的本地对话。打开 Codex 在此目录提问后会自动更新。'));
   for(const t of rows){
     const n=numbered(t.id),live=t.status==='running';
     const entry=tag('article','entry'+(t.parent?' side':'')+(live?' live':'')+(t.id===selected?' selected':''));
@@ -250,6 +281,7 @@ function drawRoute(){
     const summary=btn('',()=>read(t.id),'summary');
     const status=tag('div','status'+(live?' running':''));
     status.append(tag('span','type',nodeLabel(t)));
+    if(t.section)summary.append(tag('small','sectionPath',t.section));
     status.append(tag('span','',live?'处理中':t.status==='completed'?'已完成':'已中断'),tag('time','',date(t.when)));
     if(t.pinned)status.append(icon('pin'));
     summary.append(status,tag('h3','',t.title));
@@ -324,6 +356,10 @@ function drawReader(keep=false){
   $('pin').setAttribute('aria-pressed',String(t.pinned));
   $('pin').title=t.pinned?'取消标记':'标记这轮对话';
   $('returnProject').hidden=!projectOrigin;
+  if(t.section){
+    const part=state.outline?.find(s=>s.title===t.section);
+    if(part)frag.append(btn('所属主线 · '+t.section,()=>read(part.source),'hint sourceLink','branch'));
+  }
   if(t.parent&&titleOf(t.parent)){
     const parent=state.turns.find(x=>x.id===t.parent);
     const section=sectionsOf(parent).find(h=>t.anchor&&h.raw===t.anchor);
@@ -427,11 +463,14 @@ function edit(t){
   const name=tag('input');name.value=t.title;name.maxLength=90;
   const title=tag('label','','节点标题');title.append(name);
   const mode=tag('select');mode.add(new Option('自动归类','auto'));mode.add(new Option('独立主线','main'));
+  mode.add(new Option('背景设置','background'));
+  for(const part of state.outline||[])mode.add(new Option('归入 · '+part.title,'section:'+part.title));
   for(const prev of state.turns){
     if(prev===t)break;
     mode.add(new Option('追问第 '+numbered(prev.id)+' 轮 · '+prev.title,prev.id));
   }
   mode.value=t.mode;
+  if(mode.selectedIndex<0)mode.value='auto';
   const group=tag('label','','归属');group.append(mode);
   modal('整理节点',title,group,info('更改只保存在本机，不修改 Codex 对话。'),
     btn('保存',()=>mark(t,t.pinned,name.value===t.title?undefined:name.value,mode.value),'primary'));
@@ -571,14 +610,14 @@ async function configureLauncher(){
     const view=tag('select');view.add(new Option('项目图谱','project'));view.add(new Option('对话图谱','chat'));
     view.value=prefs.view;
     const target=tag('label','','默认打开');target.append(view);
-    const rule=tag('select');rule.add(new Option('启用独立短语唤起','on'));rule.add(new Option('只使用 Skill','off'));
+    const rule=tag('select');rule.add(new Option('启用自然语言唤起','on'));rule.add(new Option('只使用 Skill','off'));
     rule.value=prefs.rule?'on':'off';
     const policy=tag('label','','用户级唤起规则');policy.append(rule);
     const example=info(''),feedback=info('');
     const labels=()=>names.value.split(/[,，、\n]/).map(s=>s.trim().replace(/[:：]+$/,'')).filter(Boolean);
     const preview=()=>{
       const phrase=labels()[0]||'追踪项目';
-      example.textContent=rule.value==='on'?'在任意项目单独发送「'+phrase+'」打开'+view.selectedOptions[0].text+'。也可发送「'+phrase+'：对话图谱」或「'+phrase+'：项目图谱」。':'可以用 $track-project 明确调用。短语能否被识别取决于 Codex。';
+      example.textContent=rule.value==='on'?'说「'+phrase+'」或「帮我继续跟踪这个项目」即可打开'+view.selectedOptions[0].text+'。也能直接说「再打开对话图谱」。只看图不会新增自动归类授权。':'可以用 $track-project 明确调用。自然语言能否被识别取决于 Codex。';
     };
     names.oninput=rule.onchange=view.onchange=preview;
     preview();
